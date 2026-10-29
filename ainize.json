@@ -8,9 +8,14 @@
     "context": ".",
     "args": {
       "NEXT_PUBLIC_A2A_ORCHESTRATION_BASE_URL": "https://a2a-orchestration.ainetwork.ai/api",
-      "NEXT_PUBLIC_URL": "https://ainspace.ainetwork.xyz",
+      "NEXT_PUBLIC_URL": "https://ainspace.ainetwork.ai",
       "NEXT_PUBLIC_SPAWN_RADIUS": "3",
-      "NEXT_PUBLIC_BACKEND_CLIENT_ID": "ainspace"
+      "NEXT_PUBLIC_BACKEND_CLIENT_ID": "ainspace",
+      "NEXT_PUBLIC_ENV": "production",
+      "NEXT_PUBLIC_BACKEND_BASE_URL": "https://ainteams-backend.ainetwork.ai",
+      "NEXT_PUBLIC_GA_ID": "G-L9FSF05Z53",
+      "NEXT_PUBLIC_AIN_TEAMS_URL": "https://ainteams.ainetwork.ai",
+      "NEXT_PUBLIC_A2A_BUILDER_URL": "https://a2a-builder.ainetwork.ai"
     }
   },
   "resources": {
@@ -22,7 +27,10 @@
     "AINDRIVE_URL": "https://aindrive.ainetwork.ai",
     "AINIZE_URL": "https://ainize.ai",
     "AIN_SSO_ISSUER": "https://auth.comcom.ai",
-    "ORCHESTRATOR_URL": "https://a2a-orchestration.ainetwork.ai"
+    "ORCHESTRATOR_URL": "https://a2a-orchestration.ainetwork.ai",
+    "BACKEND_BASE_URL": "https://ainteams-backend.ainetwork.ai",
+    "BACKEND_CLIENT_ID": "ainspace",
+    "BACKEND_WORKSPACE_ID": "f7a84729-fc4c-4d86-9764-97df73df16a4"
   },
   "secrets": [
     "AINSPACE_STORAGE_TOKEN",
@@ -43,6 +51,10 @@
     "auth.comcom.ai",
     "ainize.ai",
     "blob.vercel-storage.com",
-    "*.public.blob.vercel-storage.com"
-  ]
+    "*.public.blob.vercel-storage.com",
+    "ainteams-backend.ainetwork.ai",
+    "ainteams.ainetwork.ai",
+    "storage.googleapis.com"
+  ],
+  "access": "public"
 }
