@@ -30,28 +30,18 @@
     "ORCHESTRATOR_URL": "https://a2a-orchestration.ainetwork.ai",
     "BACKEND_BASE_URL": "https://ainteams-backend.ainetwork.ai",
     "BACKEND_CLIENT_ID": "ainspace",
-    "BACKEND_WORKSPACE_ID": "f7a84729-fc4c-4d86-9764-97df73df16a4"
+    "BACKEND_WORKSPACE_ID": "f7a84729-fc4c-4d86-9764-97df73df16a4",
+    "ADMIN_DASHBOARD_URL": "https://ainspace-admin.vercel.app"
   },
   "secrets": [
     "AINSPACE_STORAGE_TOKEN",
-    "OPENAI_API_KEY",
-    "GEMINI_API_KEY",
-    "AINSPACE_BLOB_READ_WRITE_TOKEN",
-    "ADMIN_API_SECRET",
-    "BACKEND_JWT_SIGNING_KEY",
     "INGEST_TOKEN",
-    "AINDRIVE_TOKEN_KEY",
-    "AIN_SSO_CLIENT_SECRET"
+    "ADMIN_API_SECRET"
   ],
   "allowedHosts": [
     "a2a-orchestration.ainetwork.ai",
-    "api.openai.com",
-    "generativelanguage.googleapis.com",
     "aindrive.ainetwork.ai",
-    "auth.comcom.ai",
     "ainize.ai",
-    "blob.vercel-storage.com",
-    "*.public.blob.vercel-storage.com",
     "ainteams-backend.ainetwork.ai",
     "ainteams.ainetwork.ai",
     "storage.googleapis.com"
