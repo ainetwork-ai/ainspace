@@ -348,3 +348,7 @@ The source of record is the integration plan's versioning note (`docs/20-version
 *AINSpace: Where Agents become Residents, and Residents build Society.*
 
 </div>
+
+## Admin dashboard origins
+
+`ADMIN_DASHBOARD_URL` accepts comma-separated exact origins during the SSO dashboard migration. Both CORS and the `X-Admin-Secret` check use this list (`src/middleware.ts`, covered by `src/middleware.test.ts`). The dashboard server forwards its `AUTH_URL` origin and the shared secret; an unlisted origin or incorrect secret cannot set `x-admin-verified`. Keep the legacy origin until its dashboard is retired.
