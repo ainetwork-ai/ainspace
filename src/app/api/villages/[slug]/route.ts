@@ -5,9 +5,8 @@ import {
   uploadVillageTmj,
   uploadVillageTileset,
   uploadVillageTsx,
-  getRootTilesetBaseUrl,
+  getVillageAssetBaseUrl,
 } from '@/lib/gcs';
-import { getFirebaseStorage } from '@/lib/firebase';
 import { rewriteTmjTilesetPaths } from '@/lib/tmj-rewriter';
 import { hasAdminAccess } from '@/lib/auth/permissions';
 import { villageDeps } from '@/lib/ain-integration/deps';
@@ -113,9 +112,7 @@ export async function PUT(
       }
 
       if (tilesetFiles.length > 0 || tmjFile) {
-        const storage = getFirebaseStorage();
-        const bucketName = storage.bucket().name;
-        updates.tilesetBaseUrl = getRootTilesetBaseUrl(bucketName);
+        updates.tilesetBaseUrl = getVillageAssetBaseUrl();
       }
 
       const updated = await updateVillage(slug, updates);

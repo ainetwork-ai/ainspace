@@ -31,7 +31,8 @@
     "BACKEND_BASE_URL": "https://ainteams-backend.ainetwork.ai",
     "BACKEND_CLIENT_ID": "ainspace",
     "BACKEND_WORKSPACE_ID": "f7a84729-fc4c-4d86-9764-97df73df16a4",
-    "ADMIN_DASHBOARD_URL": "https://ainspace-admin.vercel.app,https://ainspace-admin.ainetwork.xyz"
+    "ADMIN_DASHBOARD_URL": "https://ainspace-admin.vercel.app,https://ainspace-admin.ainetwork.xyz",
+    "ASSET_PUBLIC_BASE_URL": "https://ainspace.ainetwork.ai/api/assets"
   },
   "secrets": [
     "AINSPACE_STORAGE_TOKEN",
@@ -46,5 +47,11 @@
     "ainteams.ainetwork.ai",
     "storage.googleapis.com"
   ],
-  "access": "public"
+  "access": "public",
+  "storage": [
+    {
+      "name": "ainspace-assets",
+      "kind": "blob"
+    }
+  ]
 }

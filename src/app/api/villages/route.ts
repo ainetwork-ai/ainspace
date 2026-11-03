@@ -6,8 +6,7 @@ import {
   getNearbyVillages,
   VillageMetadata,
 } from '@/lib/village-storage';
-import { uploadVillageTmj, uploadVillageTileset, uploadVillageTsx, getRootTilesetBaseUrl } from '@/lib/gcs';
-import { getFirebaseStorage } from '@/lib/firebase';
+import { uploadVillageTmj, uploadVillageTileset, uploadVillageTsx, getVillageAssetBaseUrl } from '@/lib/gcs';
 import { rewriteTmjTilesetPaths } from '@/lib/tmj-rewriter';
 import { hasAdminAccess } from '@/lib/auth/permissions';
 import { villageDeps } from '@/lib/ain-integration/deps';
@@ -160,9 +159,7 @@ export async function POST(request: NextRequest) {
     }
 
     if (tilesetFiles.length > 0 || tmjFile) {
-      const storage = getFirebaseStorage();
-      const bucketName = storage.bucket().name;
-      tilesetBaseUrl = getRootTilesetBaseUrl(bucketName);
+      tilesetBaseUrl = getVillageAssetBaseUrl();
     }
 
     const now = Date.now();

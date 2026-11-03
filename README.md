@@ -352,3 +352,20 @@ The source of record is the integration plan's versioning note (`docs/20-version
 ## Admin dashboard origins
 
 `ADMIN_DASHBOARD_URL` accepts comma-separated exact origins during the SSO dashboard migration. Both CORS and the `X-Admin-Secret` check use this list (`src/middleware.ts`, covered by `src/middleware.test.ts`). The dashboard server forwards its `AUTH_URL` origin and the shared secret; an unlisted origin or incorrect secret cannot set `x-admin-verified`. Keep the legacy origin until its dashboard is retired.
+
+### Village file storage on ainize
+
+The `ainspace-assets` blob-store binding supplies `S3_ENDPOINT`, `S3_BUCKET`,
+`S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY`. Village maps and tilesets are written
+there and served by `/api/assets/villages/*`; `ASSET_PUBLIC_BASE_URL` is the public
+base URL. The store persists independently of app containers and has daily backups.
+When no S3 endpoint is configured, the existing Firebase backend remains available.
+
+Before the first switch, seed the packaged village assets into the attached store:
+`npx tsx scripts/seed-village-assets.ts` with the store environment set. Existing
+keys are skipped; newly copied files are read back and compared byte for byte.
+This does not rewrite existing village records or their static URLs.
+
+`npx tsx scripts/verify-village-storage.ts /path/to/private-env.json` tests the
+actual store using a unique temporary prefix and removes its own test object.
+The JSON file contains environment names/values and must not be committed.

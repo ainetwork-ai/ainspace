@@ -1,4 +1,5 @@
 import { getFirebaseStorage } from './firebase';
+import { usesObjectStorage, putObject, deleteObject, listObjects, objectUrl } from './object-storage';
 
 const VILLAGE_MAPS_PATH = 'villages';
 
@@ -11,9 +12,10 @@ export async function uploadVillageMapFile(
   fileName: string,
   contentType: string,
 ): Promise<string> {
+  const filePath = `${VILLAGE_MAPS_PATH}/${slug}/${fileName}`;
+  if (usesObjectStorage()) return putObject(filePath, fileBuffer, contentType);
   const storage = getFirebaseStorage();
   const bucket = storage.bucket();
-  const filePath = `${VILLAGE_MAPS_PATH}/${slug}/${fileName}`;
   const file = bucket.file(filePath);
 
   await file.save(fileBuffer, {
@@ -70,6 +72,11 @@ export function getVillageTilesetBaseUrl(bucketName: string, slug: string): stri
  * 마을 관련 GCS 파일을 모두 삭제한다.
  */
 export async function deleteVillageFiles(slug: string): Promise<void> {
+  if (usesObjectStorage()) {
+    const keys = await listObjects(`${VILLAGE_MAPS_PATH}/${slug}/`);
+    await Promise.all(keys.map(deleteObject));
+    return;
+  }
   const storage = getFirebaseStorage();
   const bucket = storage.bucket();
   const prefix = `${VILLAGE_MAPS_PATH}/${slug}/`;
@@ -99,6 +106,10 @@ export async function uploadSharedTileset(
  * 공유 타일셋 파일들을 GCS에서 삭제한다.
  */
 export async function deleteSharedTilesetFiles(fileNames: string[]): Promise<void> {
+  if (usesObjectStorage()) {
+    await Promise.all(fileNames.map(name => deleteObject(`${VILLAGE_MAPS_PATH}/common/tilesets/${name}`)));
+    return;
+  }
   const storage = getFirebaseStorage();
   const bucket = storage.bucket();
 
@@ -114,6 +125,10 @@ export async function deleteSharedTilesetFiles(fileNames: string[]): Promise<voi
  * 공유 타일셋 파일 목록을 GCS에서 조회한다.
  */
 export async function listSharedTilesets(): Promise<{ name: string; fileName: string; url: string }[]> {
+  if (usesObjectStorage()) {
+    const prefix = `${VILLAGE_MAPS_PATH}/common/tilesets/`;
+    return (await listObjects(prefix)).map(name => ({name, fileName: name.slice(prefix.length), url: objectUrl(name)}));
+  }
   const storage = getFirebaseStorage();
   const bucket = storage.bucket();
   const prefix = `${VILLAGE_MAPS_PATH}/common/tilesets/`;
@@ -132,4 +147,10 @@ export async function listSharedTilesets(): Promise<{ name: string; fileName: st
  */
 export function getRootTilesetBaseUrl(bucketName: string): string {
   return `https://storage.googleapis.com/${bucketName}/${VILLAGE_MAPS_PATH}`;
+}
+
+/** The base used by TMJ references in the active storage backend. */
+export function getVillageAssetBaseUrl(): string {
+  return usesObjectStorage() ? objectUrl(VILLAGE_MAPS_PATH + '/common').replace(/\/common$/, '')
+    : getRootTilesetBaseUrl(getFirebaseStorage().bucket().name);
 }
