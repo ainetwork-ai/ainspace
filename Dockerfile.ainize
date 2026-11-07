@@ -17,6 +17,10 @@ ARG NEXT_PUBLIC_GA_ID
 ARG NEXT_PUBLIC_AIN_TEAMS_URL
 ARG NEXT_PUBLIC_A2A_BUILDER_URL
 RUN yarn build
+# ainize runs the container with a read-only root and a writable tmpfs /tmp only, so Next's image optimizer could not
+# create .next/cache/images ("Failed to write image to cache ... ENOENT") and re-encoded every /_next/image request.
+# Keep that cache on the tmpfs instead.
+RUN rm -rf .next/cache/images && ln -s /tmp/next-image-cache .next/cache/images
 ENV NODE_ENV=production PORT=3000
 EXPOSE 3000
-CMD ["sh", "-c", "exec node_modules/.bin/next start -H 0.0.0.0 -p ${PORT:-3000}"]
+CMD ["sh", "-c", "mkdir -p /tmp/next-image-cache && exec node_modules/.bin/next start -H 0.0.0.0 -p ${PORT:-3000}"]
