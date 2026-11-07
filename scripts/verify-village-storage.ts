@@ -13,11 +13,11 @@ async function main() {
         const url = await putObject(key, body, 'image/png');
         assert.ok(url.includes('%ED%95%9C%EA%B8%80%20test.png'));
         const object = await readObject(key);
-        assert.equal(object?.ContentType, 'image/png');
-        assert.deepEqual(Buffer.from(await object!.Body!.transformToByteArray()), body);
+        assert.equal(object?.contentType, 'image/png');
+        assert.deepEqual(Buffer.from(object!.body), body);
         assert.deepEqual(await listObjects(prefix), [key]);
         await putObject(key, Buffer.from('updated'), 'application/json');
-        assert.equal(await (await readObject(key))!.Body!.transformToString(), 'updated');
+        assert.equal(Buffer.from((await readObject(key))!.body).toString(), 'updated');
         await deleteObject(key);
         assert.equal(await readObject(key), null);
         assert.deepEqual(await listObjects(prefix), []);

@@ -32,7 +32,7 @@ async function main() {
                       : 'application/octet-stream';
             const bytes = await fs.readFile(file);
             await putObject(key, bytes, type);
-            assert.deepEqual(Buffer.from(await (await readObject(key))!.Body!.transformToByteArray()), bytes);
+            assert.deepEqual(Buffer.from((await readObject(key))!.body), bytes);
             seeded++;
         }
     }
