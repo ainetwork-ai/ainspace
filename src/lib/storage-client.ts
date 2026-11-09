@@ -14,8 +14,60 @@ function configuration(): {base:string; token:string} {
 const MUTATIONS=new Set(['set','getDel','del','expire','hSet','hDel','sAdd','sRem']);
 const writeListeners=new Set<()=>void>();
 export function onStorageWrite(listener:()=>void):void { writeListeners.add(listener); }
+/**
+ * Reads of world data (agents, villages) every visitor polls. Each one used to go to the gateway and from there to
+ * the AIN chain: 146 agents and 54 villages per poll, ~0.7 polls/s. When the chain slowed (15 s RPC timeouts → 504)
+ * the gateway's 256 in-flight commands filled (429) and /api/villages timed out for minutes (2026-11-09). Now a read
+ * is shared by everyone asking within READ_TTL_MS, and while the gateway fails the last good answer is served for up
+ * to READ_STALE_MAX_MS rather than an error. Auth, sessions and anything else keep reading through, uncached.
+ */
+export const READ_TTL_MS=5_000;
+export const READ_STALE_MAX_MS=10*60_000;
+const CACHED_READS=new Set(['get','mGet','hGetAll','hGet','sMembers','scan']);
+const cacheableKey=(key:string)=>(key.startsWith('agents:') || key.startsWith('village:') || key==='villages:all') && !key.endsWith(':events');
+interface ReadEntry { keys:string[]; at:number; pending:Promise<unknown>|null; good:{value:unknown; at:number}|null }
+const readCache=new Map<string,ReadEntry>();
+const keysOf=(payload:StorageCommand)=>payload.keys ?? (payload.key!==undefined ? [payload.key] : []);
+/** Drop cached reads of the keys a write touched (a pattern-free write names its keys exactly). */
+function invalidate(payload:StorageCommand):void {
+  const touched=keysOf(payload);
+  // a scan entry's "key" is its pattern (`agents:*`): any written key under that prefix changes its answer
+  const hits=(k:string)=>k.endsWith('*') ? touched.some(t=>t.startsWith(k.slice(0,-1))) : touched.includes(k);
+  for(const [id,entry] of readCache) if(entry.keys.some(hits)) readCache.delete(id);
+}
+/** For tests: forget every cached read. */
+export function resetStorageReadCache():void { readCache.clear(); }
+async function cachedRead<T>(payload:StorageCommand):Promise<T> {
+  const id=JSON.stringify(payload);
+  const now=Date.now();
+  let entry=readCache.get(id);
+  if(entry?.pending) return structuredClone(await entry.pending) as T;
+  if(entry?.good && now-entry.good.at<READ_TTL_MS) return structuredClone(entry.good.value) as T;
+  if(!entry) { entry={keys:keysOf(payload),at:now,pending:null,good:null}; readCache.set(id,entry); }
+  const current=entry;
+  const pending=send<T>(payload);
+  current.pending=pending;
+  try {
+    const value=await pending;
+    if(readCache.get(id)===current) current.good={value,at:Date.now()};
+    return structuredClone(value);
+  } catch(error) {
+    if(current.good && Date.now()-current.good.at<READ_STALE_MAX_MS) {
+      console.warn(`storage read served stale (${Math.round((Date.now()-current.good.at)/1000)}s old) after: ${(error as Error).message}`);
+      return structuredClone(current.good.value) as T;
+    }
+    throw error;
+  } finally {
+    if(current.pending===pending) current.pending=null;
+    if(!current.good && readCache.get(id)===current) readCache.delete(id);
+  }
+}
 async function command<T>(payload:StorageCommand):Promise<T> {
-  if(MUTATIONS.has(payload.operation)) for(const listener of writeListeners) listener();
+  if(MUTATIONS.has(payload.operation)) { invalidate(payload); for(const listener of writeListeners) listener(); }
+  else if(CACHED_READS.has(payload.operation) && keysOf(payload).length && keysOf(payload).every(cacheableKey)) return cachedRead<T>(payload);
+  return send<T>(payload);
+}
+async function send<T>(payload:StorageCommand):Promise<T> {
   const {base,token}=configuration();
   const response=await fetch(base+'/command',{
     method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},
