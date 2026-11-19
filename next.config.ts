@@ -7,6 +7,8 @@ type MinifierPlugin = {
 };
 
 const nextConfig: NextConfig = {
+    // The build host exposes more CPUs than the container can run workers for.
+    experimental: { cpus: 2 },
     async redirects() {
         return [
             {
