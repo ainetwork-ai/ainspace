@@ -10,7 +10,7 @@ test('health reports the commit the hosting platform says is running', async t =
     t.after(() => { if (old === undefined) delete process.env[key]; else process.env[key] = old; });
   }
   process.env.AINIZE_COMMIT = sha;
-  assert.deepEqual(await (await GET()).json(), { status: 'ok', sha });
+  assert.deepEqual(await (await GET()).json(), { status: 'ok', sha, ok: true, commit: sha });
   process.env.AINIZE_COMMIT = 'not-a-sha';
-  assert.deepEqual(await (await GET()).json(), { status: 'ok', sha: null });
+  assert.deepEqual(await (await GET()).json(), { status: 'ok', sha: null, ok: true, commit: null });
 });

@@ -8,7 +8,7 @@ export async function GET() {
     const candidate = process.env.AINIZE_COMMIT ?? process.env.GIT_SHA ?? '';
     const sha = /^[a-f0-9]{40}$/.test(candidate) ? candidate : null;
     return NextResponse.json(
-        { status: 'ok', sha },
+        { status: 'ok', sha, ok: true, commit: sha },
         { headers: { 'Cache-Control': 'no-store' } }
     );
 }

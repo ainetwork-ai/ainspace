@@ -2,6 +2,10 @@
   "name": "ainspace",
   "kind": "service",
   "port": 3000,
+  "checks": [
+    { "name": "test", "command": ["yarn", "test"], "resources": { "memory": "2g", "cpus": 2 } },
+    { "name": "typecheck", "command": ["./node_modules/.bin/tsc", "--noEmit", "--incremental", "false"], "resources": { "memory": "2g", "cpus": 2 } }
+  ],
   "healthcheck": "/",
   "build": {
     "dockerfile": "Dockerfile.ainize",
