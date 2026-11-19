@@ -10,6 +10,7 @@ import { ensureBackendAuth, ensureKioskSession } from '@/lib/backend/auth';
 import { getAccessToken, getEmailFlag, getKioskFlag, getSsoFlag, isAccessExpired } from '@/lib/backend/token-store';
 import { StoredAgent } from '@/lib/storage';
 import { useVillageLoader } from '@/hooks/useVillageLoader';
+import { parseAt } from '@/lib/real-places';
 import { useVillageStore } from '@/stores/useVillageStore';
 import { findNearestValidPosition } from '@/lib/village-utils';
 import { useAgentLoader } from '@/hooks/useAgentLoader';
@@ -24,7 +25,9 @@ export default function Home() {
     // Village system - URL param + loader
     const searchParams = useSearchParams();
     const villageSlug = searchParams.get('village') ?? DEFAULT_VILLAGE_SLUG;
-    const { isCurrentVillageLoaded } = useVillageLoader(villageSlug);
+    // a link from the real place (SoulFiction at the Uncommon Gallery) can name the agent's spot
+    const spawnAt = useRef(parseAt(searchParams.get('at'))).current;
+    const { isCurrentVillageLoaded } = useVillageLoader(villageSlug, spawnAt);
     const villageIsCollisionAt = useVillageStore((s) => s.isCollisionAt);
 
     // Desktop/mobile detection

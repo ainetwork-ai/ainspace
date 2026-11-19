@@ -78,6 +78,8 @@ async function send<T>(payload:StorageCommand):Promise<T> {
   if(!value || !Object.hasOwn(value,'result')) throw Error('Invalid storage gateway response');
   return value.result as T;
 }
+/** Keys per `mGet` request (see storageClient.mGet). */
+export const MGET_CHUNK=40;
 export const storageClient={
   async connect():Promise<void> {
     const {base,token}=configuration();
@@ -91,7 +93,14 @@ export const storageClient={
   },
   type:(key:string)=>command<string>({operation:'type',key}),
   get:(key:string)=>command<string|null>({operation:'get',key}),
-  mGet:(keys:string[])=>command<(string|null)[]>({operation:'mGet',keys}),
+  // In pieces: one answer for all 146 agents (~190 KB) came back from the gateway's proxy as a bare 500 on 2026-11-19
+  // (100 keys, ~130 KB, still passed), which emptied the agent list of every village. Order is kept.
+  async mGet(keys:string[]):Promise<(string|null)[]> {
+    if(keys.length<=MGET_CHUNK) return command<(string|null)[]>({operation:'mGet',keys});
+    const out:(string|null)[]=[];
+    for(let i=0;i<keys.length;i+=MGET_CHUNK) out.push(...await command<(string|null)[]>({operation:'mGet',keys:keys.slice(i,i+MGET_CHUNK)}));
+    return out;
+  },
   set:(key:string,value:string,options?:{EX?:number})=>command<string>({operation:'set',key,value,seconds:options?.EX}),
   getDel:(key:string)=>command<string|null>({operation:'getDel',key}),
   del:(keys:string|string[])=>command<number>(typeof keys==='string'?{operation:'del',key:keys}:{operation:'del',keys}),

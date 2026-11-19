@@ -20,6 +20,19 @@ test('storage calls use the authenticated gateway and preserve selected-key orde
   });
   assert.deepEqual(await storageClient.mGet(['agents:b','agents:a']),['second','first']);
 });
+test('a long key list is read in pieces and comes back in the order asked',async t=>{
+  configure(t);
+  const asked:number[]=[];
+  t.mock.method(globalThis,'fetch',async(_url:unknown,options:RequestInit)=>{
+    const body=JSON.parse(options.body as string);asked.push(body.keys.length);
+    // the gateway's proxy answers a bare 500 once an answer is too large
+    if(body.keys.length>100) return new Response('<html>500</html>',{status:500});
+    return Response.json({result:body.keys.map((k:string)=>'v:'+k)});
+  });
+  const keys=Array.from({length:146},(_,i)=>`lists:${i}`);
+  assert.deepEqual(await storageClient.mGet(keys),keys.map(k=>'v:'+k));
+  assert.deepEqual(asked,[40,40,40,26]);
+});
 test('missing or failing storage never becomes an in-memory success',async t=>{
   configure(t);
   t.mock.method(globalThis,'fetch',async()=>new Response('private failure',{status:503}));

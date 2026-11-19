@@ -17,6 +17,7 @@ import TileMap from '@/components/TileMap';
 import { Z_INDEX_OFFSETS } from '@/constants/common';
 import { StoredAgent } from '@/lib/storage';
 import { useVillageStore } from '@/stores/useVillageStore';
+import { placeOfVillage } from '@/lib/real-places';
 import { worldToGrid } from '@/lib/village-utils';
 import LoadingModal from '@/components/LoadingModal';
 import PlaceAgentModal from '@/components/PlaceAgentModal';
@@ -76,6 +77,7 @@ export default function MapTab({
     // AIN 통합(플래그 on): 검증된 체류 기록(17.5)과 마을 전시·관리 패널(17.4·17.5·17.3).
     const currentVillageSlug = useVillageStore((s) => s.currentVillageSlug);
     const currentVillageName = useVillageStore((s) => s.currentVillage?.name);
+    const realPlace = placeOfVillage(currentVillageSlug);
     useAinVillagePresence(currentVillageSlug, isLoggedIn);
 
     const [isJoystickVisible, setIsJoystickVisible] = useState(true);
@@ -284,6 +286,24 @@ export default function MapTab({
                     <div className="absolute top-4 left-4" style={{ zIndex: Z_INDEX_OFFSETS.UI }}>
                         <VillageAinPanel slug={currentVillageSlug} villageName={currentVillageName} loggedIn={isLoggedIn} />
                     </div>
+                )}
+
+                {/* This village is a real building: the way to it on foot (lib/real-places.ts). */}
+                {!HUDOff && realPlace && (
+                    <a
+                        href={realPlace.soulfiction.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="absolute bottom-4 left-4 inline-flex max-w-[70%] flex-row items-center gap-2 rounded-lg bg-black/60 px-3 py-2 backdrop-blur-[6px]"
+                        style={{ zIndex: Z_INDEX_OFFSETS.UI }}
+                        aria-label={`${realPlace.name} — ${realPlace.soulfiction.label}`}
+                    >
+                        <MapPin size={16} className="shrink-0 text-[#F3374C]" />
+                        <span className="text-xs leading-tight text-white">
+                            <b className="block">{realPlace.name} · 실제 장소</b>
+                            <span className="text-[#CAD0D7]">{realPlace.soulfiction.label} →</span>
+                        </span>
+                    </a>
                 )}
 
                 {/* Current Area Display */}

@@ -12,7 +12,11 @@ import { useGameStateStore } from '@/stores';
  * 로딩 우선순위: 현재 마을 (await) → NSEW (background) → 대각 (background)
  * 플레이어가 마을 경계를 넘으면 현재 마을을 전환하고 인접 마을을 갱신한다.
  */
-export function useVillageLoader(initialVillageSlug: string | null) {
+/**
+ * `spawnNear`: a link into the village may name a spot (`?at=x,y`, lib/real-places.ts) — the visitor then starts beside
+ * it (the agent they came to meet) instead of in the middle of the village.
+ */
+export function useVillageLoader(initialVillageSlug: string | null, spawnNear: { x: number; y: number } | null = null) {
   const { worldPosition } = useGameStateStore();
   const setWorldPosition = useGameStateStore((s) => s.setWorldPosition);
   const {
@@ -252,14 +256,17 @@ export function useVillageLoader(initialVillageSlug: string | null) {
         const centerX = Math.floor((range.startX + range.endX) / 2);
         const centerY = Math.floor((range.startY + range.endY) / 2);
 
+        const wanted = spawnNear && spawnNear.x >= range.startX && spawnNear.x <= range.endX && spawnNear.y >= range.startY && spawnNear.y <= range.endY ? spawnNear : null;
+        // one tile below the spot, so the visitor faces the agent instead of standing on it
+        const fromX = wanted ? wanted.x : centerX, fromY = wanted ? wanted.y + 1 : centerY;
         const spawnPos = loaded
-          ? findNearestValidPosition(centerX, centerY, (x, y) => {
+          ? findNearestValidPosition(fromX, fromY, (x, y) => {
               const { localX, localY } = worldToLocalInVillage(x, y, metadata.gridX, metadata.gridY);
               return loaded.collisionTiles.has(`${localX},${localY}`);
             })
           : null;
 
-        setWorldPosition(spawnPos ?? { x: centerX, y: centerY });
+        setWorldPosition(spawnPos ?? { x: fromX, y: fromY });
         setCurrentVillageLoaded(true);
         if (process.env.NEXT_PUBLIC_ENABLE_PERF_MARKS === 'true') {
           performance.mark('village-ready');
