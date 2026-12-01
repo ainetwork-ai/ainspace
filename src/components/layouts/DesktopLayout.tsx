@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Image from 'next/image';
 import ConnectWalletModal from '../ConnectWalletModal';
 import { MapPin } from 'lucide-react';
 import MapTab from '@/components/tabs/MapTab';
@@ -112,6 +113,25 @@ export default function DesktopLayout({
                             <p className="text-sm font-bold text-white">Login</p>
                         </button>
                     )}
+                    {/* AI Network 로고: 심볼 위, 워드마크 아래 (Figma logo 2457:2210) */}
+                    <div className="flex h-10 shrink-0 flex-col items-center justify-center">
+                        <div className="relative h-[40.62px] w-[45px]" role="img" aria-label="AI Network">
+                            <Image
+                                src="/logo/ainetwork-symbol.svg"
+                                alt=""
+                                width={24.8549}
+                                height={27.3042}
+                                className="absolute top-0 left-[10.09px] block max-w-none"
+                            />
+                            <Image
+                                src="/logo/ainetwork-wordmark.svg"
+                                alt=""
+                                width={44.8993}
+                                height={4.77924}
+                                className="absolute top-[33.58px] left-[0.1px] block max-w-none"
+                            />
+                        </div>
+                    </div>
                 </div>
                 <MapTab
                     isActive={true}
