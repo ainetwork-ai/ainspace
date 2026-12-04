@@ -48,6 +48,25 @@ export default function DesktopLayout({
         <div className="flex h-screen w-full bg-gray-100">
             {/* 왼쪽 사이드바 */}
             <div className="relative flex w-[440px] flex-col bg-[#2F333B] overflow-hidden" style={{ zIndex: Z_INDEX_OFFSETS.UI }}>
+                {/* AI Network 로고: 사이드바 상단 가운데, 심볼 위·워드마크 아래 (Figma logo 2473:2164) */}
+                <div className="flex shrink-0 justify-center pt-5">
+                    <div className="relative h-[60px] w-[67.5px]" role="img" aria-label="AI Network">
+                        <Image
+                            src="/logo/ainetwork-symbol-gray.svg"
+                            alt=""
+                            width={37.2824}
+                            height={40.9563}
+                            className="absolute top-[-0.47px] left-[15.13px] block max-w-none"
+                        />
+                        <Image
+                            src="/logo/ainetwork-wordmark-gray.svg"
+                            alt=""
+                            width={67.3489}
+                            height={7.16872}
+                            className="absolute top-[49.9px] left-[0.15px] block max-w-none"
+                        />
+                    </div>
+                </div>
                 {/* 탭 콘텐츠 영역 */}
                 <div className="relative flex-1 min-h-0 overflow-hidden">
                     {activeTab === 'chat' && <ChatSidebarPanel />}
@@ -113,25 +132,6 @@ export default function DesktopLayout({
                             <p className="text-sm font-bold text-white">Login</p>
                         </button>
                     )}
-                    {/* AI Network 로고: 심볼 위, 워드마크 아래 (Figma logo 2457:2210) */}
-                    <div className="flex h-10 shrink-0 flex-col items-center justify-center">
-                        <div className="relative h-[40.62px] w-[45px]" role="img" aria-label="AI Network">
-                            <Image
-                                src="/logo/ainetwork-symbol.svg"
-                                alt=""
-                                width={24.8549}
-                                height={27.3042}
-                                className="absolute top-0 left-[10.09px] block max-w-none"
-                            />
-                            <Image
-                                src="/logo/ainetwork-wordmark.svg"
-                                alt=""
-                                width={44.8993}
-                                height={4.77924}
-                                className="absolute top-[33.58px] left-[0.1px] block max-w-none"
-                            />
-                        </div>
-                    </div>
                 </div>
                 <MapTab
                     isActive={true}
