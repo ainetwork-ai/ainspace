@@ -707,11 +707,13 @@ export default function Home() {
             const customAsset = state.selectedCustomAssetId
                 ? state.generatedAssets.find((a) => a.id === state.selectedCustomAssetId && a.category === 'map')
                 : null;
-            const tile = customAsset
-                ? { image: customAsset.image, label: customAsset.label }
-                : (state.selectedMapTileIndex !== null ? BUILD_MAP_TILES[state.selectedMapTileIndex] : null);
+            const tile = state.selectedSolidColor
+                ? { image: state.selectedSolidColor, label: state.selectedSolidColor.slice(6) }
+                : customAsset
+                    ? { image: customAsset.image, label: customAsset.label }
+                    : (state.selectedMapTileIndex !== null ? BUILD_MAP_TILES[state.selectedMapTileIndex] : null);
             if (!tile) {
-                setActionHint('Select a terrain tile to start painting.');
+                setActionHint('Select a terrain tile or color to start painting.');
                 return;
             }
 

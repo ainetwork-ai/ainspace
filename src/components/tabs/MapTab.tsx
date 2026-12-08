@@ -71,6 +71,7 @@ export default function MapTab({
         selectedMapTileIndex,
         selectedItemIndex,
         selectedCustomAssetId,
+        selectedSolidColor,
         generatedAssets,
         brushSize,
         showGrid,
@@ -84,9 +85,11 @@ export default function MapTab({
         () => (selectedCustomAssetId ? generatedAssets.find((a) => a.id === selectedCustomAssetId) ?? null : null),
         [selectedCustomAssetId, generatedAssets]
     );
-    const selectedMapTile = selectedCustomAsset?.category === 'map'
-        ? selectedCustomAsset
-        : (selectedMapTileIndex !== null ? BUILD_MAP_TILES[selectedMapTileIndex] ?? null : null);
+    const selectedMapTile = selectedSolidColor
+        ? { image: selectedSolidColor, label: selectedSolidColor.slice(6) }
+        : selectedCustomAsset?.category === 'map'
+            ? selectedCustomAsset
+            : (selectedMapTileIndex !== null ? BUILD_MAP_TILES[selectedMapTileIndex] ?? null : null);
     const selectedItem = selectedCustomAsset?.category === 'item'
         ? selectedCustomAsset
         : (selectedItemIndex !== null ? BUILD_ITEMS[selectedItemIndex] ?? null : null);

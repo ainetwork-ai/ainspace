@@ -35,9 +35,12 @@ import {
     BUILD_ITEMS,
     BUILD_MAP_TILES,
     ITEM_SIZE_PRESETS,
+    SOLID_COLOR_TILES,
+    colorTileHex,
     countPendingChanges,
     countPlacedItemsByIndex,
     getEffectiveTileLayers,
+    toColorTileValue,
     type BrushSize,
 } from '@/lib/build-mode';
 
@@ -91,6 +94,7 @@ export default function TempBuildTab({
         selectedMapTileIndex,
         selectedItemIndex,
         selectedCustomAssetId,
+        selectedSolidColor,
         generatedAssets,
         availableImageModels,
         brushSize,
@@ -104,6 +108,7 @@ export default function TempBuildTab({
         setSelectedMapTileIndex,
         setSelectedItemIndex,
         setSelectedCustomAssetId,
+        setSelectedSolidColor,
         setGeneratedAssets,
         addGeneratedAsset,
         setBrushSize,
@@ -119,8 +124,14 @@ export default function TempBuildTab({
     const [genPrompt, setGenPrompt] = useState('');
     const [genModel, setGenModel] = useState<string>('');
     const [genSizeIdx, setGenSizeIdx] = useState<number>(1); // default 3x4
+    const [genTransparentBg, setGenTransparentBg] = useState<boolean>(true);
+    const [customHexColor, setCustomHexColor] = useState<string>('#0284C7');
     const [isGenerating, setIsGenerating] = useState(false);
     const [genError, setGenError] = useState<string | null>(null);
+
+    useEffect(() => {
+        setGenTransparentBg(selectedCategory === 'item');
+    }, [selectedCategory]);
 
     const effectiveModel = genModel && availableImageModels.includes(genModel)
         ? genModel
@@ -154,9 +165,11 @@ export default function TempBuildTab({
         [selectedCustomAssetId, generatedAssets]
     );
 
-    const selectedMapTile = selectedCustomAsset?.category === 'map'
-        ? selectedCustomAsset
-        : (selectedMapTileIndex !== null ? BUILD_MAP_TILES[selectedMapTileIndex] ?? null : null);
+    const selectedMapTile = selectedSolidColor
+        ? { image: selectedSolidColor, label: selectedSolidColor.slice(6) }
+        : selectedCustomAsset?.category === 'map'
+            ? selectedCustomAsset
+            : (selectedMapTileIndex !== null ? BUILD_MAP_TILES[selectedMapTileIndex] ?? null : null);
     const selectedItem = selectedCustomAsset?.category === 'item'
         ? selectedCustomAsset
         : (selectedItemIndex !== null ? BUILD_ITEMS[selectedItemIndex] ?? null : null);
@@ -263,6 +276,7 @@ export default function TempBuildTab({
                 body: JSON.stringify({
                     prompt: trimmed,
                     category: selectedCategory,
+                    transparentBg: genTransparentBg,
                     model: effectiveModel,
                     width: selectedCategory === 'map' ? 1 : sizePreset.width,
                     height: selectedCategory === 'map' ? 1 : sizePreset.height,
@@ -668,6 +682,25 @@ export default function TempBuildTab({
                             )}
                         </div>
 
+                        <div className="mt-2 flex items-center justify-between gap-2">
+                            <label className="inline-flex items-center gap-1.5 text-[11px] cursor-pointer select-none">
+                                <input
+                                    type="checkbox"
+                                    checked={genTransparentBg}
+                                    onChange={(e) => setGenTransparentBg(e.target.checked)}
+                                    disabled={isGenerating}
+                                    data-testid="build-ai-transparent-bg"
+                                    className="h-3.5 w-3.5 accent-[#7F4FE8] cursor-pointer"
+                                />
+                                <span className={isDarkMode ? 'text-[#CAD0D7]' : 'text-[#495057]'}>
+                                    Transparent BG (auto-cutout)
+                                </span>
+                            </label>
+                            <span className={cn('text-[10px]', isDarkMode ? 'text-[#8D97A3]' : 'text-[#868E96]')}>
+                                {genTransparentBg ? 'Floating sprite' : 'Seamless full tile'}
+                            </span>
+                        </div>
+
                         {genError && (
                             <p data-testid="build-ai-error" className="mt-2 text-[11px] text-red-400">
                                 {genError}
@@ -702,6 +735,62 @@ export default function TempBuildTab({
                                             {size}×{size}
                                         </button>
                                     ))}
+                                </div>
+                            </div>
+
+                            {/* Pure Seamless Ocean & Solid Color Tiles */}
+                            <div
+                                className={cn(
+                                    'rounded-xl border p-2.5',
+                                    isDarkMode ? 'border-white/10 bg-[#262A31]' : 'border-[#DEE2E6] bg-white'
+                                )}
+                            >
+                                <div className="mb-2 flex items-center justify-between gap-2">
+                                    <span className={cn('text-[11px] font-semibold', isDarkMode ? 'text-[#CAD0D7]' : 'text-[#495057]')}>
+                                        Pure Sea &amp; Solid Colors (Seamless)
+                                    </span>
+                                    <label className="inline-flex items-center gap-1.5 text-[10px] cursor-pointer">
+                                        <span className={isDarkMode ? 'text-[#A0AAB5]' : 'text-[#606B77]'}>Custom:</span>
+                                        <input
+                                            type="color"
+                                            value={selectedSolidColor ? (colorTileHex(selectedSolidColor) ?? customHexColor) : customHexColor}
+                                            onChange={(e) => {
+                                                const hex = e.target.value;
+                                                setCustomHexColor(hex);
+                                                const val = toColorTileValue(hex);
+                                                if (val) setSelectedSolidColor(val);
+                                            }}
+                                            data-testid="build-solid-color-picker"
+                                            className="h-5 w-7 cursor-pointer rounded border border-white/20 bg-transparent p-0"
+                                        />
+                                    </label>
+                                </div>
+                                <div className="grid grid-cols-4 gap-1.5">
+                                    {SOLID_COLOR_TILES.map((swatch) => {
+                                        const isSelected = activeTool === 'paint' && selectedSolidColor === swatch.value;
+                                        return (
+                                            <button
+                                                key={swatch.id}
+                                                type="button"
+                                                data-testid={`build-solid-${swatch.id}`}
+                                                onClick={() => setSelectedSolidColor(swatch.value)}
+                                                className={cn(
+                                                    'flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-left transition-all cursor-pointer',
+                                                    isSelected
+                                                        ? 'border-[#9F7AEA] bg-[#7F4FE8]/25 text-white'
+                                                        : isDarkMode
+                                                            ? 'border-white/10 bg-[#3A3F49] text-[#CAD0D7] hover:border-white/30'
+                                                            : 'border-[#DEE2E6] bg-[#F8F9FA] text-[#495057] hover:border-[#9F7AEA]/60'
+                                                )}
+                                            >
+                                                <span
+                                                    className="h-4 w-4 shrink-0 rounded border border-black/20"
+                                                    style={{ backgroundColor: swatch.hex }}
+                                                />
+                                                <span className="truncate text-[10px] font-semibold">{swatch.label}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
 
@@ -771,7 +860,7 @@ export default function TempBuildTab({
                             {/* Built-in Terrain Tiles Grid */}
                             <div className="grid grid-cols-3 gap-2.5">
                                 {BUILD_MAP_TILES.map((tile) => {
-                                    const isSelected = activeTool === 'paint' && !selectedCustomAssetId && selectedMapTileIndex === tile.index;
+                                    const isSelected = activeTool === 'paint' && !selectedCustomAssetId && !selectedSolidColor && selectedMapTileIndex === tile.index;
                                     return (
                                         <button
                                             key={tile.id}
@@ -863,7 +952,14 @@ export default function TempBuildTab({
                                                     >
                                                         <X className="h-2.5 w-2.5" />
                                                     </button>
-                                                    <div className="mt-3 flex h-16 w-full items-center justify-center">
+                                                    <div
+                                                        className="mt-3 flex h-16 w-full items-center justify-center rounded-md"
+                                                        style={{
+                                                            backgroundImage:
+                                                                'repeating-conic-gradient(rgba(255,255,255,0.12) 0% 25%, rgba(0,0,0,0.12) 0% 50%)',
+                                                            backgroundSize: '12px 12px',
+                                                        }}
+                                                    >
                                                         <img
                                                             src={asset.image}
                                                             alt={asset.label}

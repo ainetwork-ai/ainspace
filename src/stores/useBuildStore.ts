@@ -80,6 +80,7 @@ interface BuildState {
     selectedMapTileIndex: number | null;
     selectedItemIndex: number | null;
     selectedCustomAssetId: string | null;
+    selectedSolidColor: string | null;
     generatedAssets: GeneratedBuildAsset[];
     availableImageModels: string[];
     brushSize: BrushSize;
@@ -103,6 +104,7 @@ interface BuildState {
     setSelectedMapTileIndex: (index: number | null) => void;
     setSelectedItemIndex: (index: number | null) => void;
     setSelectedCustomAssetId: (assetId: string | null) => void;
+    setSelectedSolidColor: (colorValue: string | null) => void;
     setGeneratedAssets: (assets: GeneratedBuildAsset[]) => void;
     addGeneratedAsset: (asset: GeneratedBuildAsset) => void;
     setAvailableImageModels: (models: string[]) => void;
@@ -152,6 +154,7 @@ export const useBuildStore = create<BuildState>((set, get) => ({
     selectedMapTileIndex: 0,
     selectedItemIndex: null,
     selectedCustomAssetId: null,
+    selectedSolidColor: null,
     generatedAssets: [],
     availableImageModels: ['qwen-image-2512', 'qwen-image-2.1'],
     brushSize: 1,
@@ -197,11 +200,16 @@ export const useBuildStore = create<BuildState>((set, get) => ({
         set((state) => {
             const currentCustom = state.generatedAssets.find((a) => a.id === state.selectedCustomAssetId);
             const keepCustom = currentCustom?.category === category ? state.selectedCustomAssetId : null;
+            const keepSolid = category === 'map' ? state.selectedSolidColor : null;
             return {
                 selectedCategory: category,
                 activeTool: 'paint',
                 selectedCustomAssetId: keepCustom,
-                selectedMapTileIndex: category === 'map' && !keepCustom && state.selectedMapTileIndex === null ? 0 : state.selectedMapTileIndex,
+                selectedSolidColor: keepSolid,
+                selectedMapTileIndex:
+                    category === 'map' && !keepCustom && !keepSolid && state.selectedMapTileIndex === null
+                        ? 0
+                        : state.selectedMapTileIndex,
                 actionHint: null,
             };
         }),
@@ -210,6 +218,7 @@ export const useBuildStore = create<BuildState>((set, get) => ({
         set({
             selectedMapTileIndex: index,
             selectedCustomAssetId: null,
+            selectedSolidColor: null,
             activeTool: 'paint',
             actionHint: null,
         }),
@@ -217,6 +226,7 @@ export const useBuildStore = create<BuildState>((set, get) => ({
         set({
             selectedItemIndex: index,
             selectedCustomAssetId: null,
+            selectedSolidColor: null,
             activeTool: 'paint',
             actionHint: null,
         }),
@@ -229,9 +239,19 @@ export const useBuildStore = create<BuildState>((set, get) => ({
                 selectedCategory: asset ? asset.category : state.selectedCategory,
                 selectedMapTileIndex: asset?.category === 'map' ? null : state.selectedMapTileIndex,
                 selectedItemIndex: asset?.category === 'item' ? null : state.selectedItemIndex,
+                selectedSolidColor: null,
                 activeTool: 'paint',
                 actionHint: null,
             };
+        }),
+    setSelectedSolidColor: (colorValue) =>
+        set({
+            selectedSolidColor: colorValue,
+            selectedCategory: 'map',
+            selectedMapTileIndex: colorValue ? null : 0,
+            selectedCustomAssetId: null,
+            activeTool: 'paint',
+            actionHint: null,
         }),
     setGeneratedAssets: (assets) => set({ generatedAssets: assets }),
     addGeneratedAsset: (asset) =>

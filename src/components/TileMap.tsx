@@ -7,8 +7,10 @@ import { worldToGrid } from '@/lib/village-utils';
 import { useBuildStore, useChatStore, useGameStateStore, useUserStore } from '@/stores';
 import type { TileLayers } from '@/stores';
 import {
+    colorTileHex,
     isValidImagePath,
     isValidItemTileData,
+    isValidTileSurface,
     parseTileKey,
     resolveTargetKeysAt,
     type BuildCategory,
@@ -386,8 +388,8 @@ function TileMap({
                         style={{ zIndex: 1 }}
                         data-testid="custom-layer0-container"
                     >
-                        {entries.map(([key, imagePath]) => {
-                            if (!isValidImagePath(imagePath)) return null;
+                        {entries.map(([key, surfaceValue]) => {
+                            if (!isValidTileSurface(surfaceValue)) return null;
                             const parsed = parseTileKey(key);
                             if (!parsed) return null;
                             const screenX = parsed.x - cameraTilePosition.x;
@@ -396,6 +398,7 @@ function TileMap({
                                 return null;
                             }
                             const isDraft = buildMode === 'paint' && Boolean(draftTiles?.layer0?.[key]);
+                            const solidHex = colorTileHex(surfaceValue);
                             return (
                                 <div
                                     key={`l0-${key}`}
@@ -408,22 +411,25 @@ function TileMap({
                                         width: `${tileSize}px`,
                                         height: `${tileSize}px`,
                                         boxSizing: 'border-box',
+                                        backgroundColor: solidHex ?? undefined,
                                         outline: isDraft ? '1.5px dashed rgba(192, 169, 241, 0.9)' : undefined,
                                         outlineOffset: isDraft ? '-1.5px' : undefined,
                                     }}
                                 >
-                                    <img
-                                        src={imagePath}
-                                        alt=""
-                                        draggable={false}
-                                        style={{
-                                            width: '100%',
-                                            height: '100%',
-                                            objectFit: 'cover',
-                                            imageRendering: 'pixelated',
-                                            display: 'block',
-                                        }}
-                                    />
+                                    {!solidHex && (
+                                        <img
+                                            src={surfaceValue}
+                                            alt=""
+                                            draggable={false}
+                                            style={{
+                                                width: '100%',
+                                                height: '100%',
+                                                objectFit: 'cover',
+                                                imageRendering: 'pixelated',
+                                                display: 'block',
+                                            }}
+                                        />
+                                    )}
                                 </div>
                             );
                         })}
@@ -544,7 +550,7 @@ function TileMap({
                                             style={{
                                                 width: '100%',
                                                 height: '100%',
-                                                objectFit: 'fill',
+                                                objectFit: 'contain',
                                                 imageRendering: 'pixelated',
                                                 display: 'block',
                                             }}
@@ -1012,6 +1018,7 @@ function TileMap({
                                     }
                                 }
                             }
+                            const previewSolidHex = buildPreviewImage ? colorTileHex(buildPreviewImage) : null;
                             return (
                                 <>
                                     {cells.map((cell, idx) => (
@@ -1024,14 +1031,15 @@ function TileMap({
                                                 width: `${tileSize}px`,
                                                 height: `${tileSize}px`,
                                                 border: '2px solid rgba(192, 169, 241, 0.95)',
-                                                backgroundColor: 'rgba(127, 79, 232, 0.18)',
+                                                backgroundColor: previewSolidHex ?? 'rgba(127, 79, 232, 0.18)',
+                                                opacity: previewSolidHex ? 0.78 : 1,
                                                 pointerEvents: 'none',
                                                 zIndex: 25,
                                                 boxSizing: 'border-box',
                                                 overflow: 'hidden',
                                             }}
                                         >
-                                            {buildPreviewImage && (
+                                            {buildPreviewImage && !previewSolidHex && (
                                                 <img
                                                     src={buildPreviewImage}
                                                     alt=""
@@ -1120,7 +1128,7 @@ function TileMap({
                                             top: `${originScreenY * tileSize - tileOffset}px`,
                                             width: `${itemWidth * tileSize}px`,
                                             height: `${itemHeight * tileSize}px`,
-                                            objectFit: 'fill',
+                                            objectFit: 'contain',
                                             opacity: hasCollision ? 0.42 : 0.78,
                                             filter: hasCollision ? 'grayscale(40%) saturate(150%)' : undefined,
                                             imageRendering: 'pixelated',

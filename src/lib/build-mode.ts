@@ -40,12 +40,48 @@ export const ITEM_SIZE_PRESETS: ReadonlyArray<{ label: string; width: number; he
     { label: '4×4', width: 4, height: 4 },
 ] as const;
 
-export function buildAssetGenerationPrompt(prompt: string, category: BuildCategory): string {
+export interface SolidColorTileSpec {
+    id: string;
+    label: string;
+    hex: string;
+    value: string; // "color:#RRGGBB"
+}
+
+export const SOLID_COLOR_TILES: readonly SolidColorTileSpec[] = [
+    { id: 'pure-ocean', label: 'Ocean', hex: '#0284C7', value: 'color:#0284C7' },
+    { id: 'deep-sea', label: 'Deep Sea', hex: '#1D4ED8', value: 'color:#1D4ED8' },
+    { id: 'shallow-sea', label: 'Shallow Sea', hex: '#38BDF8', value: 'color:#38BDF8' },
+    { id: 'pure-blue', label: 'Pure Blue', hex: '#2563EB', value: 'color:#2563EB' },
+    { id: 'meadow', label: 'Meadow', hex: '#4ADE80', value: 'color:#4ADE80' },
+    { id: 'sand', label: 'Sand', hex: '#FDE68A', value: 'color:#FDE68A' },
+    { id: 'snow', label: 'Snow', hex: '#F8FAFC', value: 'color:#F8FAFC' },
+    { id: 'night', label: 'Space', hex: '#0F172A', value: 'color:#0F172A' },
+] as const;
+
+export function isValidColorTile(value: unknown): value is string {
+    return typeof value === 'string' && /^color:#[0-9a-fA-F]{6}$/.test(value);
+}
+
+export function colorTileHex(value: string): string | null {
+    return isValidColorTile(value) ? value.slice(6) : null;
+}
+
+export function toColorTileValue(hex: string): string | null {
+    const clean = hex.trim();
+    const normalized = clean.startsWith('#') ? clean : `#${clean}`;
+    return /^#[0-9a-fA-F]{6}$/.test(normalized) ? `color:${normalized.toUpperCase()}` : null;
+}
+
+export function buildAssetGenerationPrompt(
+    prompt: string,
+    category: BuildCategory,
+    transparentBg: boolean = category === 'item'
+): string {
     const clean = prompt.trim().replace(/\s+/g, ' ');
-    if (category === 'map') {
-        return `Top-down 2D pixel art RPG ground terrain tile texture of ${clean}. Seamless flat overhead view, crisp 16-bit retro game tile art, fills the entire square frame edge to edge, no borders, no grid lines, no text.`;
+    if (transparentBg) {
+        return `Single isolated 2D top-down RPG pixel art sprite of ${clean}, centered in the middle of the frame with generous empty margin on a completely flat uniform pure magenta (#FF00FF) chroma-key background. Zero ground, zero grass, zero floor, zero shadow, zero gradient, zero scenery, no frame, no border, no grid lines, no text. Crisp pixel art outline around the object.`;
     }
-    return `Top-down 2D pixel art RPG game object sprite of ${clean}. Clean 16-bit retro RPG architectural or nature asset, centered with crisp pixel art outlines, consistent top-left sunlight, plain bright background, no grid lines, no text, no watermark.`;
+    return `Seamless tileable 2D top-down RPG flat surface texture of ${clean}. Completely uniform even lighting across the entire square with zero vignette, zero border, zero frame, zero shadows at edges, zero shoreline or grass unless explicitly requested, edge-to-edge repeating texture filling 100% of the canvas, crisp pixel art, no text, no grid lines.`;
 }
 
 export function sanitizeGeneratedBuildAsset(raw: unknown): GeneratedBuildAsset | null {
@@ -139,6 +175,10 @@ export function isValidImagePath(value: unknown): value is string {
     return value.startsWith('/') || value.startsWith('https://') || value.startsWith('http://');
 }
 
+export function isValidTileSurface(value: unknown): value is string {
+    return isValidImagePath(value) || isValidColorTile(value);
+}
+
 export function isValidItemTileData(value: unknown): value is ItemTileData {
     if (!value || typeof value !== 'object') return false;
     const candidate = value as Partial<ItemTileData>;
@@ -172,7 +212,7 @@ export function sanitizeTileLayers(raw: unknown): TileLayers {
 
     if (input.layer0 && typeof input.layer0 === 'object') {
         for (const [k, v] of Object.entries(input.layer0)) {
-            if (parseTileKey(k) && isValidImagePath(v)) {
+            if (parseTileKey(k) && isValidTileSurface(v)) {
                 layer0[k] = v;
             }
         }

@@ -10,6 +10,10 @@ import {
     type BuildCategory,
     type GeneratedBuildAsset,
 } from '@/lib/build-mode';
+import {
+    processMapTilePng,
+    removeBackgroundToTransparentPng,
+} from '@/lib/build-asset-image';
 import { putObject, usesObjectStorage } from '@/lib/object-storage';
 import { addBuildAsset, deleteBuildAsset, getBuildAssets } from '@/lib/storage';
 import { deleteLocalBuildAsset, putLocalBuildAsset } from '@/lib/build-asset-cache';
@@ -83,6 +87,7 @@ export async function POST(request: NextRequest) {
         }
 
         const category: BuildCategory = body.category === 'map' ? 'map' : 'item';
+        const transparentBg = typeof body.transparentBg === 'boolean' ? body.transparentBg : category === 'item';
         const rawWidth = Number(body.width);
         const rawHeight = Number(body.height);
         const width = category === 'map' ? 1 : (Number.isInteger(rawWidth) && rawWidth >= 1 && rawWidth <= 6 ? rawWidth : 3);
@@ -104,11 +109,16 @@ export async function POST(request: NextRequest) {
             ? requestedModel
             : (allowedModelIds.has(config.imageModel) ? config.imageModel : availableModels[0]?.id || config.imageModel);
 
-        const styledPrompt = buildAssetGenerationPrompt(prompt, category);
-        const { buffer, model, contentType } = await generateAinizeImage(styledPrompt, {
+        const styledPrompt = buildAssetGenerationPrompt(prompt, category, transparentBg);
+        const { buffer: rawBuffer, model } = await generateAinizeImage(styledPrompt, {
             model: selectedModel,
             size: '512x512',
         });
+
+        const processedBuffer = transparentBg
+            ? await removeBackgroundToTransparentPng(rawBuffer)
+            : await processMapTilePng(rawBuffer);
+        const contentType = 'image/png';
 
         const assetId = `${category}_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
         const ext = extensionForContentType(contentType);
@@ -116,11 +126,11 @@ export async function POST(request: NextRequest) {
 
         let imageUrl: string;
         if (usesObjectStorage()) {
-            await putObject(objectKey, buffer, contentType);
+            await putObject(objectKey, processedBuffer, contentType);
             // Same-origin proxy URL so both production domain and local/staging hosts work cleanly.
             imageUrl = `/api/assets/${objectKey}`;
         } else {
-            putLocalBuildAsset(assetId, buffer, contentType);
+            putLocalBuildAsset(assetId, processedBuffer, contentType);
             imageUrl = `/api/build-assets/${assetId}`;
         }
 
