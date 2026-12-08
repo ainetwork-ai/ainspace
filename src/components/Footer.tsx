@@ -15,7 +15,7 @@ interface FooterProps {
     onTabChange: (tab: TabType) => void;
 }
 
-const WALLET_REQUIRED_TABS = ['agent', 'build'] as const;
+const WALLET_REQUIRED_TABS = ['agent'] as const;
 
 export default function Footer({ activeTab, onTabChange }: FooterProps) {
     const isLoggedIn = useUserStore((state) => state.isLoggedIn());

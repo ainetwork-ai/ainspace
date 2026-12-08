@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ConnectWalletModal from '../ConnectWalletModal';
 import { MapPin } from 'lucide-react';
 
@@ -9,7 +9,8 @@ import PlayerJoystick from '@/components/controls/PlayerJoystick';
 import WalletInfo from '@/components/WalletInfo';
 import { DIRECTION, TILE_SIZE, MOVEMENT_MODE } from '@/constants/game';
 import { useGameState } from '@/hooks/useGameState';
-import { TileLayers } from '@/stores/useBuildStore';
+import { TileLayers, useBuildStore } from '@/stores/useBuildStore';
+import { BUILD_ITEMS, BUILD_MAP_TILES, getEffectiveTileLayers } from '@/lib/build-mode';
 import ChatBoxOverlay from '@/components/chat/ChatBoxOverlay';
 import { ChatBoxRef } from '@/components/chat/ChatBox';
 import { useAgentStore, useUIStore, useUserStore } from '@/stores';
@@ -28,6 +29,7 @@ import VillageAinPanel from '@/components/village/VillageAinPanel';
 interface MapTabProps {
     isActive: boolean;
     isDesktop?: boolean;
+    isBuildTabActive?: boolean;
     publishedTiles: TileLayers;
     customTiles: TileLayers;
     collisionMap: { [key: string]: boolean };
@@ -36,11 +38,15 @@ interface MapTabProps {
     onHUDOffChange: (hudOff: boolean) => void;
     isPositionValid: (x: number, y: number) => boolean;
     onPlaceAgentAtPosition?: (agent: StoredAgent, x: number, y: number, mapName: string, movementMode: MOVEMENT_MODE) => Promise<void>;
+    onBuildTileClick?: (worldX: number, worldY: number) => void;
+    onBuildEraseAt?: (worldX: number, worldY: number) => void;
+    onBuildStrokeStart?: () => void;
 }
 
 export default function MapTab({
     isActive,
     isDesktop = false,
+    isBuildTabActive = false,
     publishedTiles,
     customTiles,
     collisionMap,
@@ -49,12 +55,52 @@ export default function MapTab({
     onHUDOffChange,
     isPositionValid,
     onPlaceAgentAtPosition,
+    onBuildTileClick,
+    onBuildEraseAt,
+    onBuildStrokeStart,
 }: MapTabProps) {
     // Logged in via wallet, email (EPIC20), or kiosk (EPIC18) — any backend session.
     const isLoggedIn = useUserStore((s) => s.isLoggedIn());
     const [showWalletModal, setShowWalletModal] = useState(false);
     const agents = useAgentStore((s) => s.agents);
     const { selectedAgentForPlacement, setSelectedAgentForPlacement } = useUIStore();
+    const {
+        deletedTiles,
+        selectedCategory,
+        activeTool,
+        selectedMapTileIndex,
+        selectedItemIndex,
+        selectedCustomAssetId,
+        generatedAssets,
+        brushSize,
+        showGrid,
+    } = useBuildStore();
+    const effectiveTiles = useMemo(
+        () => getEffectiveTileLayers(publishedTiles, customTiles, deletedTiles),
+        [publishedTiles, customTiles, deletedTiles]
+    );
+    const isDesktopBuildInteractive = isDesktop && isBuildTabActive && !selectedAgentForPlacement;
+    const selectedCustomAsset = useMemo(
+        () => (selectedCustomAssetId ? generatedAssets.find((a) => a.id === selectedCustomAssetId) ?? null : null),
+        [selectedCustomAssetId, generatedAssets]
+    );
+    const selectedMapTile = selectedCustomAsset?.category === 'map'
+        ? selectedCustomAsset
+        : (selectedMapTileIndex !== null ? BUILD_MAP_TILES[selectedMapTileIndex] ?? null : null);
+    const selectedItem = selectedCustomAsset?.category === 'item'
+        ? selectedCustomAsset
+        : (selectedItemIndex !== null ? BUILD_ITEMS[selectedItemIndex] ?? null : null);
+    const buildSelectedDimensions = useMemo(() => {
+        if (!isDesktopBuildInteractive || activeTool !== 'paint') return null;
+        if (selectedCategory === 'map') {
+            return selectedMapTile ? { width: brushSize, height: brushSize } : null;
+        }
+        return selectedItem ? { width: selectedItem.width, height: selectedItem.height } : null;
+    }, [isDesktopBuildInteractive, activeTool, selectedCategory, selectedMapTile, brushSize, selectedItem]);
+    const buildPreviewImage = useMemo(() => {
+        if (!isDesktopBuildInteractive || activeTool !== 'paint') return null;
+        return selectedCategory === 'map' ? (selectedMapTile?.image ?? null) : (selectedItem?.image ?? null);
+    }, [isDesktopBuildInteractive, activeTool, selectedCategory, selectedMapTile, selectedItem]);
     const [placementError, setPlacementError] = useState<string | null>(null);
     const [selectedPosition, setSelectedPosition] = useState<{ x: number; y: number } | null>(null);
     const [isPlacing, setIsPlacing] = useState(false);
@@ -158,6 +204,10 @@ export default function MapTab({
                 return;
             }
 
+            if (useBuildStore.getState().isBlocked(newX, newY)) {
+                return;
+            }
+
             // ⚠️ isOutOfBounds 체크 제거: default map으로 이동 가능하게 함
             // if (isOutOfBounds(newX, newY)) {
             //     return;
@@ -246,24 +296,62 @@ export default function MapTab({
                         tileSize={TILE_SIZE}
                         playerPosition={playerPosition}
                         agents={agents}
-                        customTiles={{
-                            layer0: { ...(publishedTiles.layer0 || {}), ...(customTiles.layer0 || {}) },
-                            layer1: { ...(publishedTiles.layer1 || {}), ...(customTiles.layer1 || {}) },
-                            layer2: { ...(publishedTiles.layer2 || {}), ...(customTiles.layer2 || {}) }
-                        }}
+                        customTiles={effectiveTiles}
+                        draftTiles={isDesktopBuildInteractive ? customTiles : undefined}
                         layerVisibility={{ 0: true, 1: true, 2: true }}
                         playerDirection={playerDirection}
                         playerIsMoving={isPlayerMoving}
                         collisionMap={collisionMap}
                         onAgentClick={onAgentClick}
-                        buildMode={selectedAgentForPlacement ? 'paint' : 'view'}
-                        onTileClick={selectedAgentForPlacement ? handleAgentPlacementClick : undefined}
-                        selectedItemDimensions={selectedAgentForPlacement ? { width: 1, height: 1 } : null}
-                        isPositionValid={selectedAgentForPlacement ? isPositionValid : undefined}
+                        buildMode={selectedAgentForPlacement || isDesktopBuildInteractive ? 'paint' : 'view'}
+                        buildTool={selectedAgentForPlacement ? 'paint' : activeTool}
+                        buildCategory={selectedAgentForPlacement ? null : (isDesktopBuildInteractive ? selectedCategory : null)}
+                        buildPreviewImage={selectedAgentForPlacement ? null : buildPreviewImage}
+                        showGrid={isDesktopBuildInteractive ? showGrid : false}
+                        checkPlaceAllowedMaps={Boolean(selectedAgentForPlacement)}
+                        enableZoom={isDesktopBuildInteractive}
+                        onTileClick={
+                            selectedAgentForPlacement
+                                ? handleAgentPlacementClick
+                                : isDesktopBuildInteractive
+                                    ? onBuildTileClick
+                                    : undefined
+                        }
+                        onRightClickTile={isDesktopBuildInteractive ? onBuildEraseAt : undefined}
+                        onBuildStrokeStart={isDesktopBuildInteractive ? onBuildStrokeStart : undefined}
+                        selectedItemDimensions={
+                            selectedAgentForPlacement
+                                ? { width: 1, height: 1 }
+                                : buildSelectedDimensions
+                        }
+                        isPositionValid={selectedAgentForPlacement || isDesktopBuildInteractive ? isPositionValid : undefined}
                         selectedPosition={selectedPosition}
                         onlinePlayers={onlinePlayers}
                     />
                 </div>
+
+                {/* Desktop Build Mode Active Banner */}
+                {isDesktopBuildInteractive && (
+                    <div
+                        className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 inline-flex items-center gap-2 rounded-full border border-[#C0A9F1]/40 bg-black/75 px-4 py-1.5 text-xs text-white shadow-lg backdrop-blur-md"
+                        style={{ zIndex: Z_INDEX_OFFSETS.UI }}
+                        data-testid="build-mode-banner"
+                    >
+                        <span className="h-2 w-2 rounded-full bg-[#9F7AEA]" />
+                        <span className="font-semibold text-[#C0A9F1]">Build Mode</span>
+                        <span className="text-white/80">
+                            {activeTool === 'erase'
+                                ? 'Click a tile or item to erase'
+                                : selectedCategory === 'map'
+                                    ? selectedMapTile
+                                        ? `Painting ${selectedMapTile.label} (${brushSize}×${brushSize}) · Right-click to erase`
+                                        : 'Select a terrain tile on the left'
+                                    : selectedItem
+                                        ? `Placing ${selectedItem.label} (${selectedItem.width}×${selectedItem.height}) · Right-click to erase`
+                                        : 'Select an item on the left'}
+                        </span>
+                    </div>
+                )}
 
                 {!isDesktop && (isLoggedIn ? (
                     <div

@@ -57,7 +57,7 @@ export function resetObjectStorageClient() {
 }
 export function validAssetKey(key: string): boolean {
     return (
-        /^villages\//.test(key) &&
+        /^(villages|build-assets)\//.test(key) &&
         !key.includes('\\') &&
         !/[\x00-\x1f]/.test(key) &&
         key.split('/').every((part) => part !== '' && part !== '.' && part !== '..')

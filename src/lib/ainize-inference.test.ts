@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { ainizeInferenceConfig, generateAinizeText, editAinizeImage } from './ainize-inference';
+import {
+  ainizeInferenceConfig,
+  generateAinizeText,
+  editAinizeImage,
+  listAinizeImageModels,
+  generateAinizeImage,
+} from './ainize-inference';
 
 async function withConfig(run: () => Promise<void>) {
   const names = ['AINIZE_URL', 'AINIZE_API_KEY', 'AINIZE_CHAT_MODEL', 'AINIZE_IMAGE_EDIT_MODEL'] as const;
@@ -74,4 +80,37 @@ test('text responses exceeding the bounded body are cancelled', async () => with
     cancel() { cancelled = true; },
   }))));
   assert.equal(cancelled, true);
+}));
+
+test('listAinizeImageModels filters available image modality models from ainize.ai/api/models', async () => withConfig(async () => {
+  const models = await listAinizeImageModels(async (url, init) => {
+    assert.equal(url, 'https://owned-ainize.invalid/api/models');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer owned-test-key');
+    return Response.json({
+      object: 'list',
+      data: [
+        { id: 'Qwen4-35B-A3B', modality: 'chat', available: true },
+        { id: 'qwen-image-2512', modality: 'image', available: true },
+        { id: 'qwen-image-2.1', modality: 'image', available: true },
+        { id: 'offline-img', modality: 'image', available: false },
+      ],
+    });
+  });
+  assert.deepEqual(models.map((m) => m.id), ['qwen-image-2512', 'qwen-image-2.1']);
+}));
+
+test('generateAinizeImage calls /v1/images/generations with auth header and validates PNG bytes', async () => withConfig(async () => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jM1cAAAAASUVORK5CYII=';
+  const generated = await generateAinizeImage('pixel art cottage', { model: 'qwen-image-2.1', size: '512x512' }, async (url, init) => {
+    assert.equal(url, 'https://owned-ainize.invalid/v1/images/generations');
+    assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer owned-test-key');
+    const body = JSON.parse(String(init?.body));
+    assert.equal(body.model, 'qwen-image-2.1');
+    assert.equal(body.prompt, 'pixel art cottage');
+    assert.equal(body.response_format, 'b64_json');
+    return Response.json({ data: [{ b64_json: png }] });
+  });
+  assert.equal(generated.model, 'qwen-image-2.1');
+  assert.equal(generated.contentType, 'image/png');
+  assert.equal(generated.buffer.toString('base64'), png);
 }));

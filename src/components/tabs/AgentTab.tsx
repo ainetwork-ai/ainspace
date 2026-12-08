@@ -34,7 +34,10 @@ export default function AgentTab({
         allowedMaps: string[];
     } | null>(null);
 
-    const { address } = useAccount();
+    const { address: walletAddress } = useAccount();
+    const backendUser = useUserStore((s) => s.backendUser);
+    const isLoggedIn = useUserStore((s) => s.isLoggedIn());
+    const address = walletAddress || backendUser?.ainAddress || backendUser?.id || undefined;
     const { updateAgent } = useAgentStore();
     const { setActiveTab, setSelectedAgentForPlacement } = useUIStore();
     const { checkPermission, verifyPermissions, permissions } = useUserStore();
@@ -50,23 +53,31 @@ export default function AgentTab({
     // when stale). Uses bffAuthFetch — the sync route calls the backend so it
     // needs the Bearer token (the old `?address=` route was an unauthed AIN storage read).
     const loadAgents = useCallback(async (refresh = false) => {
-        if (!address) return;
+        if (!address || !isLoggedIn) return;
         try {
             const result = await bffAuthFetch(
-                `/api/agents/sync?address=${address}${refresh ? '&refresh=1' : ''}`,
+                `/api/agents/sync?address=${encodeURIComponent(address)}${refresh ? '&refresh=1' : ''}`,
             );
             if (result.ok) {
                 const agentsData = await result.json();
-                setAgents(agentsData.agents);
+                setAgents(Array.isArray(agentsData.agents) ? agentsData.agents : []);
+                setError(null);
+            } else {
+                const errData = await result.json().catch(() => null);
+                console.error('[AgentTab] Failed to sync agents:', result.status, errData);
+                setError(errData?.error || `Failed to load agents (${result.status})`);
             }
-        } catch (error) {
-            console.log(error);
+        } catch (err) {
+            console.error('[AgentTab] Error loading agents:', err);
+            setError('Failed to load agents. Please try refreshing.');
         }
-    }, [address, setAgents]);
+    }, [address, isLoggedIn, setAgents]);
 
     useEffect(() => {
-        loadAgents();
-    }, [loadAgents]);
+        if (isActive) {
+            void loadAgents();
+        }
+    }, [isActive, loadAgents]);
 
     const handleRefreshAgents = async () => {
         setIsRefreshing(true);
@@ -149,8 +160,9 @@ export default function AgentTab({
     };
 
     const handleRemoveAgent = async (url: string) => {
+        if (!address) return;
         setIsLoading(true);
-        const response = await fetch(`/api/agents?url=${encodeURIComponent(url)}&userId=${address}`, {
+        const response = await fetch(`/api/agents?url=${encodeURIComponent(url)}&userId=${encodeURIComponent(address)}`, {
             method: 'DELETE',
             headers: {
                 'Content-Type': 'application/json'

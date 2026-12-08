@@ -32,11 +32,11 @@ export function useAgentLoader({
   const fetchedVillagesRef = useRef<Set<string>>(new Set());
   // fetch 실패 횟수 추적 (무한 재시도 방지)
   const fetchFailCountRef = useRef<Map<string, number>>(new Map());
-  const MAX_FETCH_RETRIES = 2;
-  // 초기 fetch 완료 여부
-  const hasFetchedRef = useRef(false);
+  const retryTimersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
+  const MAX_FETCH_RETRIES = 3;
 
   const loadedVillages = useVillageStore((s) => s.loadedVillages);
+  const currentVillageSlug = useVillageStore((s) => s.currentVillageSlug);
   const { spawnAgent } = useAgentStore();
 
   const spawnReadyAgentsRef = useRef<() => void>(() => {});
@@ -44,17 +44,27 @@ export function useAgentLoader({
   const spawnReadyAgents = useCallback(() => {
     const currentLoadedVillages = useVillageStore.getState().loadedVillages;
     const getVillageSlugAtGrid = useVillageStore.getState().getVillageSlugAtGrid;
+    const existingAgents = useAgentStore.getState().agents;
+    const existingUrlSet = new Set(existingAgents.map((agent) => agent.agentUrl));
+
+    // Sync spawnedUrlsRef with store in case agents were reset or unplaced
+    spawnedUrlsRef.current.forEach((url) => {
+      if (!existingUrlSet.has(url)) {
+        spawnedUrlsRef.current.delete(url);
+      }
+    });
 
     for (const agentData of allAgentsRef.current) {
       // 이미 스폰했으면 skip
       if (spawnedUrlsRef.current.has(agentData.url)) continue;
 
       const { url, card, state, spriteUrl, spriteHeight, backendUuid, commonAgentId } = agentData;
+      if (state?.x === undefined || state?.y === undefined) continue;
 
       // 에이전트의 마을 결정
       let mapName = state.mapName;
       if (!mapName) {
-        const { gridX, gridY } = worldToGrid(state.x!, state.y!);
+        const { gridX, gridY } = worldToGrid(state.x, state.y);
         mapName = getVillageSlugAtGrid(gridX, gridY);
         // gridIndex에도 없으면 아직 해당 마을 정보가 로드되지 않은 것 → 대기
         if (!mapName) continue;
@@ -64,15 +74,14 @@ export function useAgentLoader({
       if (!currentLoadedVillages.has(mapName)) continue;
 
       // 기존 스토어에 이미 있으면 skip
-      const existingAgents = useAgentStore.getState().agents;
-      if (existingAgents.find((agent) => agent.agentUrl === url)) {
+      if (existingUrlSet.has(url)) {
         spawnedUrlsRef.current.add(url);
         continue;
       }
 
       // 위치 검증 + 스폰
-      let spawnX = state.x!;
-      let spawnY = state.y!;
+      let spawnX = state.x;
+      let spawnY = state.y;
 
       if (!isPositionValid(spawnX, spawnY)) {
         const validPosition = findAvailableSpawnPosition({ x: spawnX, y: spawnY });
@@ -116,12 +125,15 @@ export function useAgentLoader({
         movementMode: migratedState.movementMode,
       });
 
+      existingUrlSet.add(url);
       spawnedUrlsRef.current.add(url);
     }
   }, [isPositionValid, findAvailableSpawnPosition, spawnAgent]);
 
   // ref를 항상 최신 콜백으로 유지
   spawnReadyAgentsRef.current = spawnReadyAgents;
+
+  const fetchAgentsForVillagesRef = useRef<(villageSlugs: string[]) => Promise<void>>(async () => {});
 
   /** 마을 목록에 해당하는 에이전트를 fetch하고 allAgentsRef에 누적 */
   const fetchAgentsForVillages = useCallback(async (villageSlugs: string[]) => {
@@ -135,11 +147,33 @@ export function useAgentLoader({
     // fetch 전에 마킹하여 중복 방지
     newSlugs.forEach(s => fetchedVillagesRef.current.add(s));
 
+    const scheduleRetry = (reason: string) => {
+      const retryable: string[] = [];
+      let maxAttempts = 1;
+      newSlugs.forEach(s => {
+        fetchedVillagesRef.current.delete(s);
+        const attempts = (fetchFailCountRef.current.get(s) ?? 0) + 1;
+        fetchFailCountRef.current.set(s, attempts);
+        if (attempts < MAX_FETCH_RETRIES) {
+          retryable.push(s);
+          maxAttempts = Math.max(maxAttempts, attempts);
+        }
+      });
+      console.error(`[useAgentLoader] ${reason}`, { villages: newSlugs, retrying: retryable });
+      if (retryable.length > 0) {
+        const timer = setTimeout(() => {
+          retryTimersRef.current.delete(timer);
+          void fetchAgentsForVillagesRef.current(retryable);
+        }, maxAttempts * 2000);
+        retryTimersRef.current.add(timer);
+      }
+    };
+
     try {
       if (isDev) performance.mark('agents-fetch-start');
-      const response = await fetch(`/api/agents?villages=${newSlugs.join(',')}`);
+      const response = await fetch(`/api/agents?villages=${encodeURIComponent(newSlugs.join(','))}`);
       if (!response.ok) {
-        console.error('[useAgentLoader] Failed to load deployed agents');
+        scheduleRetry(`Failed to load deployed agents (HTTP ${response.status})`);
         return;
       }
 
@@ -148,10 +182,13 @@ export function useAgentLoader({
         performance.mark('agents-fetch-end');
         performance.measure(`⏱ agents fetch (${newSlugs.join(',')})`, 'agents-fetch-start', 'agents-fetch-end');
       }
-      if (!data.success || !data.agents) {
-        console.error('[useAgentLoader] Invalid agents data from API');
+      if (!data.success || !Array.isArray(data.agents)) {
+        scheduleRetry('Invalid agents data from API');
         return;
       }
+
+      // 성공 시 실패 카운터 초기화
+      newSlugs.forEach(s => fetchFailCountRef.current.delete(s));
 
       const deployedAgents = data.agents.filter((a: StoredAgent) => a.isPlaced);
 
@@ -167,43 +204,42 @@ export function useAgentLoader({
         performance.measure(`⏱ agents spawn (${newAgents.length} new)`, 'agents-spawn-start', 'agents-spawn-end');
       }
     } catch (error) {
-      // fetch 실패 시 마킹 해제 + 실패 횟수 누적
-      newSlugs.forEach(s => {
-        fetchedVillagesRef.current.delete(s);
-        fetchFailCountRef.current.set(s, (fetchFailCountRef.current.get(s) ?? 0) + 1);
-      });
-      console.error('[useAgentLoader] Error fetching agents:', error);
+      scheduleRetry(`Error fetching agents: ${error instanceof Error ? error.message : String(error)}`);
     }
   }, []);
 
-  // 현재 마을 로드 완료 시 초기 fetch
-  useEffect(() => {
-    if (!isCurrentVillageLoaded || hasFetchedRef.current) return;
-    hasFetchedRef.current = true;
+  fetchAgentsForVillagesRef.current = fetchAgentsForVillages;
 
-    const currentSlug = useVillageStore.getState().currentVillageSlug;
-    if (currentSlug) {
-      fetchAgentsForVillages([currentSlug]);
+  useEffect(() => {
+    const timers = retryTimersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
+  // 현재 마을 로드 완료 및 loadedVillages 변경 시: 로드된 모든 미조회 마을 에이전트 fetch + 대기 중 스폰
+  useEffect(() => {
+    if (!isCurrentVillageLoaded) return;
+
+    const candidateSlugs = new Set<string>();
+    if (currentVillageSlug) {
+      candidateSlugs.add(currentVillageSlug);
     }
-  }, [isCurrentVillageLoaded, fetchAgentsForVillages]);
-
-  // loadedVillages 변경 시: 새로 로드된 마을의 에이전트 fetch + 대기 중 스폰
-  useEffect(() => {
-    if (!hasFetchedRef.current) return;
-
-    // 새로 로드된 마을 중 아직 fetch하지 않은 것만 추출
-    const newVillages: string[] = [];
     loadedVillages.forEach((_, slug) => {
+      candidateSlugs.add(slug);
+    });
+
+    const newVillages: string[] = [];
+    candidateSlugs.forEach((slug) => {
       if (!fetchedVillagesRef.current.has(slug)) {
         newVillages.push(slug);
       }
     });
 
     if (newVillages.length > 0) {
-      fetchAgentsForVillages(newVillages);
-    } else {
-      // 새 fetch 없어도 대기 중인 에이전트 스폰 시도
-      spawnReadyAgents();
+      void fetchAgentsForVillages(newVillages);
     }
-  }, [loadedVillages, spawnReadyAgents, fetchAgentsForVillages]);
+    spawnReadyAgents();
+  }, [isCurrentVillageLoaded, currentVillageSlug, loadedVillages, spawnReadyAgents, fetchAgentsForVillages]);
 }

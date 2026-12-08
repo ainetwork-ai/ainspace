@@ -50,6 +50,12 @@ export async function GET(request: NextRequest) {
         }
     }
 
-    const agents = (await getAgents()).filter((a) => a.creator === wallet);
+    const normalizedWallet = wallet.toLowerCase();
+    const normalizedUserId = myUserId?.toLowerCase() ?? null;
+    const agents = (await getAgents()).filter((a) => {
+        if (!a.creator) return false;
+        const c = a.creator.toLowerCase();
+        return c === normalizedWallet || (normalizedUserId !== null && c === normalizedUserId);
+    });
     return NextResponse.json({ success: true, agents });
 }

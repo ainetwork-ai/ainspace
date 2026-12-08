@@ -1,39 +1,45 @@
 'use client';
 
-import Image from 'next/image';
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useEffect, useMemo, useCallback, useState } from 'react';
+import {
+    Eraser,
+    Grid3X3,
+    Hammer,
+    Paintbrush,
+    Redo2,
+    RotateCcw,
+    Sparkles,
+    Trash2,
+    Undo2,
+    Upload,
+    Loader2,
+    X,
+} from 'lucide-react';
 import BaseTabContent from './BaseTabContent';
 import TileMap from '@/components/TileMap';
 import PlayerJoystick from '@/components/controls/PlayerJoystick';
 import { cn } from '@/lib/utils';
 import { DIRECTION, TILE_SIZE } from '@/constants/game';
-import { useBuildStore, useGameStateStore, useUIStore } from '@/stores';
+import {
+    useAgentStore,
+    useBuildStore,
+    useGameStateStore,
+    useUIStore,
+    useUserStore,
+    type TileLayers,
+} from '@/stores';
 import { useGameState } from '@/hooks/useGameState';
 import { useIsDesktop } from '@/hooks/useIsDesktop';
-
-type TileLayers = {
-    layer0: { [key: string]: string };
-    layer1: { [key: string]: string | ItemTileData };
-    layer2: { [key: string]: string };
-};
-
-interface ItemTileData {
-    image: string;
-    width: number;
-    height: number;
-    topLeftX: number;
-    topLeftY: number;
-    isSecondaryTile?: boolean;
-}
-
-const ITEM_DIMENSIONS: { [key: number]: { width: number; height: number } } = {
-    0: { width: 5, height: 3 },
-    1: { width: 5, height: 3 },
-    2: { width: 5, height: 3 },
-    3: { width: 3, height: 4 },
-    4: { width: 3, height: 5 },
-    5: { width: 3, height: 4 }
-};
+import { useVillageStore } from '@/stores/useVillageStore';
+import {
+    BUILD_ITEMS,
+    BUILD_MAP_TILES,
+    ITEM_SIZE_PRESETS,
+    countPendingChanges,
+    countPlacedItemsByIndex,
+    getEffectiveTileLayers,
+    type BrushSize,
+} from '@/lib/build-mode';
 
 interface BuildTabProps {
     isActive: boolean;
@@ -49,35 +55,129 @@ interface BuildTabProps {
     } | null;
     userId: string | null;
     onPublishTiles: () => void;
+    isPositionValid?: (x: number, y: number) => boolean;
+    onBuildTileClick?: (worldX: number, worldY: number) => void;
+    onBuildEraseAt?: (worldX: number, worldY: number) => void;
+    onBuildStrokeStart?: () => void;
 }
+
+const BRUSH_SIZES: BrushSize[] = [1, 2, 3];
 
 export default function TempBuildTab({
     isActive,
     isDarkMode = false,
     publishedTiles,
     customTiles,
-    setCustomTiles,
-    setPublishedTiles,
     isPublishing,
     publishStatus,
     userId,
-    onPublishTiles
+    onPublishTiles,
+    isPositionValid,
+    onBuildTileClick,
+    onBuildEraseAt,
+    onBuildStrokeStart,
 }: BuildTabProps) {
-    const [selectedTab, setSelectedTab] = useState<'map' | 'item'>('item');
-    const [selectedItem, setSelectedItem] = useState<number | null>(null);
-    const [placedItems, setPlacedItems] = useState<Set<number>>(new Set());
-    const tileSize = TILE_SIZE;
-
     const { isDesktop } = useIsDesktop();
-    const { setShowCollisionMap, collisionMap, isBlocked, setCollisionMap } = useBuildStore();
+    const isLoggedIn = useUserStore((s) => s.isLoggedIn());
+    const setWalletModalOpen = useUIStore((s) => s.setWalletModalOpen);
+    const agents = useAgentStore((s) => s.agents);
+    const currentVillageName = useVillageStore((s) => s.currentVillage?.name);
+    const villageIsCollisionAt = useVillageStore((s) => s.isCollisionAt);
+
+    const {
+        deletedTiles,
+        selectedCategory,
+        activeTool,
+        selectedMapTileIndex,
+        selectedItemIndex,
+        selectedCustomAssetId,
+        generatedAssets,
+        availableImageModels,
+        brushSize,
+        showGrid,
+        actionHint,
+        collisionMap,
+        history,
+        future,
+        setSelectedCategory,
+        setActiveTool,
+        setSelectedMapTileIndex,
+        setSelectedItemIndex,
+        setSelectedCustomAssetId,
+        setGeneratedAssets,
+        addGeneratedAsset,
+        setBrushSize,
+        toggleGrid,
+        setShowCollisionMap,
+        setActionHint,
+        isBlocked,
+        undo,
+        redo,
+        clearDrafts,
+    } = useBuildStore();
+
+    const [genPrompt, setGenPrompt] = useState('');
+    const [genModel, setGenModel] = useState<string>('');
+    const [genSizeIdx, setGenSizeIdx] = useState<number>(1); // default 3x4
+    const [isGenerating, setIsGenerating] = useState(false);
+    const [genError, setGenError] = useState<string | null>(null);
+
+    const effectiveModel = genModel && availableImageModels.includes(genModel)
+        ? genModel
+        : (availableImageModels[0] || 'qwen-image-2512');
+
     const { mapData, playerPosition, movePlayer, isAutonomous, worldPosition } = useGameState();
-    const { playerDirection, isPlayerMoving, setIsPlayerMoving, lastMoveTime, setLastMoveTime } = useGameStateStore();
+    const { playerDirection, isPlayerMoving, setIsPlayerMoving, lastMoveTime } = useGameStateStore();
+
+    const effectiveTiles = useMemo(
+        () => getEffectiveTileLayers(publishedTiles, customTiles, deletedTiles),
+        [publishedTiles, customTiles, deletedTiles]
+    );
+
+    const placedItemCounts = useMemo(
+        () => countPlacedItemsByIndex(effectiveTiles.layer1),
+        [effectiveTiles.layer1]
+    );
+
+    const pendingChanges = useMemo(
+        () => countPendingChanges(customTiles, deletedTiles),
+        [customTiles, deletedTiles]
+    );
+
+    const categoryGeneratedAssets = useMemo(
+        () => generatedAssets.filter((asset) => asset.category === selectedCategory),
+        [generatedAssets, selectedCategory]
+    );
+
+    const selectedCustomAsset = useMemo(
+        () => (selectedCustomAssetId ? generatedAssets.find((a) => a.id === selectedCustomAssetId) ?? null : null),
+        [selectedCustomAssetId, generatedAssets]
+    );
+
+    const selectedMapTile = selectedCustomAsset?.category === 'map'
+        ? selectedCustomAsset
+        : (selectedMapTileIndex !== null ? BUILD_MAP_TILES[selectedMapTileIndex] ?? null : null);
+    const selectedItem = selectedCustomAsset?.category === 'item'
+        ? selectedCustomAsset
+        : (selectedItemIndex !== null ? BUILD_ITEMS[selectedItemIndex] ?? null : null);
+
+    const selectedDimensions = useMemo(() => {
+        if (activeTool !== 'paint') return null;
+        if (selectedCategory === 'map') {
+            return selectedMapTile ? { width: brushSize, height: brushSize } : null;
+        }
+        return selectedItem ? { width: selectedItem.width, height: selectedItem.height } : null;
+    }, [activeTool, selectedCategory, selectedMapTile, brushSize, selectedItem]);
+
+    const previewImage = useMemo(() => {
+        if (activeTool !== 'paint') return null;
+        return selectedCategory === 'map' ? (selectedMapTile?.image ?? null) : (selectedItem?.image ?? null);
+    }, [activeTool, selectedCategory, selectedMapTile, selectedItem]);
 
     const handleMobileMove = useCallback(
         (direction: DIRECTION) => {
             if (isAutonomous) return;
 
-            // Calculate new position
             let newX = worldPosition.x;
             let newY = worldPosition.y;
             switch (direction) {
@@ -98,516 +198,840 @@ export default function TempBuildTab({
                     break;
             }
 
-            // Check if tile is blocked by collision map
-            if (isBlocked(newX, newY)) {
+            if (villageIsCollisionAt(newX, newY) || isBlocked(newX, newY)) {
                 return;
             }
 
-            // Move player
             movePlayer(direction);
         },
-        [isAutonomous, worldPosition.x, worldPosition.y, isBlocked, movePlayer]
+        [isAutonomous, worldPosition.x, worldPosition.y, villageIsCollisionAt, isBlocked, movePlayer]
     );
-
 
     useEffect(() => {
         if (isActive) {
             setShowCollisionMap(true);
+            window.dispatchEvent(new Event('resize'));
         } else {
             setShowCollisionMap(false);
-
-            setCustomTiles((prev) => ({
-                layer0: prev.layer0 || {},
-                layer1: {},
-                layer2: prev.layer2 || {}
-            }));
-            setSelectedItem(null);
-
-            setPlacedItems(new Set());
         }
-    }, [isActive, setShowCollisionMap, setCustomTiles]);
-
-    useEffect(() => {
-        if (isActive) {
-            window.dispatchEvent(new Event('resize'));
-        }
-    }, [isActive]);
-
-    useEffect(() => {
-        if (!isActive) return;
-
-        const placedItemIndices = new Set<number>();
-
-        const extractItemIndex = (tileData: string | ItemTileData): number | null => {
-            let imagePath: string;
-            if (typeof tileData === 'string') {
-                imagePath = tileData;
-            } else if (tileData && typeof tileData === 'object') {
-                imagePath = tileData.image;
-            } else {
-                return null;
-            }
-
-            const match = imagePath.match(/\/tempBuild\/item\/(\d+)\.png/);
-            if (match) {
-                return parseInt(match[1]) - 1;
-            }
-            return null;
-        };
-
-        if (publishedTiles.layer1) {
-            Object.values(publishedTiles.layer1).forEach((tileData) => {
-                const itemIndex = extractItemIndex(tileData);
-                if (itemIndex !== null) {
-                    placedItemIndices.add(itemIndex);
-                }
-            });
-        }
-
-        if (customTiles.layer1) {
-            Object.values(customTiles.layer1).forEach((tileData) => {
-                const itemIndex = extractItemIndex(tileData);
-                if (itemIndex !== null) {
-                    placedItemIndices.add(itemIndex);
-                }
-            });
-        }
-
-        setPlacedItems(placedItemIndices);
-    }, [isActive, publishedTiles.layer1, customTiles.layer1]);
+    }, [isActive, setShowCollisionMap]);
 
     useEffect(() => {
         if (!isPlayerMoving) return;
-
         const timer = setTimeout(() => {
             setIsPlayerMoving(false);
         }, 800);
-
         return () => clearTimeout(timer);
-    }, [lastMoveTime]);
+    }, [isPlayerMoving, lastMoveTime, setIsPlayerMoving]);
 
-    const handleItemClick = (index: number) => {
-        if (selectedTab === 'item') {
-            if (placedItems.has(index)) {
-                return;
-            }
-            setSelectedItem(index === selectedItem ? null : index);
+    const handlePublishClick = () => {
+        if (!isLoggedIn) {
+            setActionHint('Please log in to publish your build changes.');
+            setWalletModalOpen(true);
+            return;
         }
+        onPublishTiles();
     };
 
-    const handleTileClick = (worldX: number, worldY: number) => {
-        if (selectedTab === 'item' && selectedItem !== null) {
-            if (placedItems.has(selectedItem)) {
-                console.warn(`Item ${selectedItem + 1} has already been placed`);
-                return;
-            }
-
-            const itemDimensions = ITEM_DIMENSIONS[selectedItem];
-            if (!itemDimensions) {
-                console.error(`No dimensions defined for item ${selectedItem}`);
-                return;
-            }
-
-            const { width, height } = itemDimensions;
-
-            let hasCollision = false;
-            const blockedTiles: Array<{ x: number; y: number }> = [];
-
-            for (let dy = 0; dy < height; dy++) {
-                for (let dx = 0; dx < width; dx++) {
-                    const checkX = worldX + dx;
-                    const checkY = worldY + dy;
-
-                    if (isBlocked(checkX, checkY)) {
-                        hasCollision = true;
-                        blockedTiles.push({ x: checkX, y: checkY });
-                    }
-                }
-            }
-
-            if (hasCollision) {
-                console.warn(
-                    `Cannot place item ${selectedItem + 1} (${width}x${height}) at (${worldX}, ${worldY}). ` +
-                        `Blocked tiles: ${blockedTiles.map((t) => `(${t.x},${t.y})`).join(', ')}`
-                );
-                return;
-            }
-
-            const itemImage = `/tempBuild/item/${selectedItem + 1}.png`;
-
-            setIsPlayerMoving(true);
-            setLastMoveTime(Date.now());
-
-            setPlacedItems((prev) => new Set(prev).add(selectedItem));
-
-            const newLayer1Tiles: { [key: string]: ItemTileData } = {};
-
-            const mainKey = `${worldX},${worldY}`;
-            newLayer1Tiles[mainKey] = {
-                image: itemImage,
-                width,
-                height,
-                topLeftX: worldX,
-                topLeftY: worldY,
-                isSecondaryTile: false
-            };
-
-            for (let dy = 0; dy < height; dy++) {
-                for (let dx = 0; dx < width; dx++) {
-                    if (dx === 0 && dy === 0) continue;
-
-                    const tileX = worldX + dx;
-                    const tileY = worldY + dy;
-                    const key = `${tileX},${tileY}`;
-
-                    newLayer1Tiles[key] = {
-                        image: itemImage,
-                        width,
-                        height,
-                        topLeftX: worldX,
-                        topLeftY: worldY,
-                        isSecondaryTile: true
-                    };
-                }
-            }
-
-            setCustomTiles((prev) => ({
-                ...prev,
-                layer1: {
-                    ...(prev.layer1 || {}),
-                    ...newLayer1Tiles
-                }
-            }));
-
-            const newCollisionMap = { ...collisionMap };
-            for (let dy = 0; dy < height; dy++) {
-                for (let dx = 0; dx < width; dx++) {
-                    const tileX = worldX + dx;
-                    const tileY = worldY + dy;
-                    const key = `${tileX},${tileY}`;
-                    newCollisionMap[key] = true;
-                }
-            }
-            setCollisionMap(newCollisionMap);
-
-            console.log(`Placed item ${selectedItem + 1} (${width}x${height}) at (${worldX}, ${worldY})`);
-
-            setSelectedItem(null);
-        }
+    const handleMapTileSelect = (index: number) => {
+        setSelectedCategory('map');
+        setSelectedMapTileIndex(index);
     };
 
-    const handleDeleteTile = async (layer: 0 | 1 | 2, key: string) => {
-        if (isPublishing) {
-            console.warn('Cannot delete tiles while publishing');
+    const handleItemSelect = (index: number) => {
+        setSelectedCategory('item');
+        setSelectedItemIndex(index === selectedItemIndex && !selectedCustomAssetId && activeTool === 'paint' ? null : index);
+    };
+
+    const handleGenerateAsset = async (e: React.FormEvent) => {
+        e.preventDefault();
+        const trimmed = genPrompt.trim();
+        if (trimmed.length < 2) {
+            setGenError('Describe the terrain or building to generate.');
             return;
         }
 
-        const layerKey = `layer${layer}` as keyof TileLayers;
+        setIsGenerating(true);
+        setGenError(null);
+        setActionHint(null);
 
-        const isInCustomTiles = customTiles[layerKey] && customTiles[layerKey][key];
-
-        const isInPublishedTiles = publishedTiles[layerKey] && publishedTiles[layerKey][key];
-
-        const getItemDataFromTile = (
-            tileData: string | ItemTileData
-        ): {
-            itemIndex: number | null;
-            itemInfo: ItemTileData | null;
-        } => {
-            let itemIndex: number | null = null;
-            let itemInfo: ItemTileData | null = null;
-
-            if (typeof tileData === 'string') {
-                const match = tileData.match(/\/tempBuild\/item\/(\d+)\.png/);
-                if (match) {
-                    itemIndex = parseInt(match[1]) - 1;
-                }
-            } else if (tileData && typeof tileData === 'object') {
-                const match = tileData.image.match(/\/tempBuild\/item\/(\d+)\.png/);
-                if (match) {
-                    itemIndex = parseInt(match[1]) - 1;
-                }
-                itemInfo = tileData;
-            }
-
-            return { itemIndex, itemInfo };
-        };
-
-        let itemIndexToRelease: number | null = null;
-        let itemInfo: ItemTileData | null = null;
-
-        if (isInCustomTiles) {
-            const result = getItemDataFromTile(customTiles[layerKey][key]);
-            itemIndexToRelease = result.itemIndex;
-            itemInfo = result.itemInfo;
-        } else if (isInPublishedTiles) {
-            const result = getItemDataFromTile(publishedTiles[layerKey][key]);
-            itemIndexToRelease = result.itemIndex;
-            itemInfo = result.itemInfo;
-        }
-
-        const keysToDelete: string[] = [key];
-
-        if (itemInfo) {
-            const { topLeftX, topLeftY, width, height } = itemInfo;
-
-            keysToDelete.length = 0;
-            for (let dy = 0; dy < height; dy++) {
-                for (let dx = 0; dx < width; dx++) {
-                    const tileX = topLeftX + dx;
-                    const tileY = topLeftY + dy;
-                    keysToDelete.push(`${tileX},${tileY}`);
-                }
-            }
-
-            console.log(
-                `Deleting multi-tile item (${width}x${height}) from (${topLeftX}, ${topLeftY}), removing ${keysToDelete.length} tiles`
-            );
-        }
-
-        if (isInCustomTiles) {
-            setCustomTiles((prev) => {
-                const newLayer = { ...prev[layerKey] };
-                keysToDelete.forEach((k) => {
-                    delete newLayer[k];
-                });
-                return {
-                    ...prev,
-                    [layerKey]: newLayer
-                };
+        try {
+            const sizePreset = ITEM_SIZE_PRESETS[genSizeIdx] || ITEM_SIZE_PRESETS[1];
+            const response = await fetch('/api/build-assets', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    prompt: trimmed,
+                    category: selectedCategory,
+                    model: effectiveModel,
+                    width: selectedCategory === 'map' ? 1 : sizePreset.width,
+                    height: selectedCategory === 'map' ? 1 : sizePreset.height,
+                    userId: userId || 'anonymous',
+                }),
             });
 
-            if (itemIndexToRelease !== null) {
-                setPlacedItems((prev) => {
-                    const newSet = new Set(prev);
-                    newSet.delete(itemIndexToRelease!);
-                    return newSet;
-                });
-                console.log(`Item ${itemIndexToRelease + 1} is now available again`);
+            const data = await response.json().catch(() => ({}));
+            if (!response.ok || !data.success || !data.asset) {
+                throw new Error(data.error || `Generation failed (HTTP ${response.status})`);
             }
 
-            if (layer === 1) {
-                const newCollisionMap = { ...collisionMap };
-                keysToDelete.forEach((k) => {
-                    delete newCollisionMap[k];
-                });
-                setCollisionMap(newCollisionMap);
-                console.log(`Removed collision for ${keysToDelete.length} tiles`);
+            if (Array.isArray(data.assets)) {
+                setGeneratedAssets(data.assets);
+            } else {
+                addGeneratedAsset(data.asset);
             }
-        }
-
-        if (isInPublishedTiles) {
-            setPublishedTiles((prev) => {
-                const newLayer = { ...prev[layerKey] };
-                keysToDelete.forEach((k) => {
-                    delete newLayer[k];
-                });
-                return {
-                    ...prev,
-                    [layerKey]: newLayer
-                };
-            });
-
-            if (itemIndexToRelease !== null) {
-                setPlacedItems((prev) => {
-                    const newSet = new Set(prev);
-                    newSet.delete(itemIndexToRelease!);
-                    return newSet;
-                });
-                console.log(`Item ${itemIndexToRelease + 1} is now available again`);
-            }
-
-            if (layer === 1) {
-                const newCollisionMap = { ...collisionMap };
-                keysToDelete.forEach((k) => {
-                    delete newCollisionMap[k];
-                });
-                setCollisionMap(newCollisionMap);
-                console.log(`Removed collision for ${keysToDelete.length} deleted published tiles`);
-            }
-
-            if (userId) {
-                try {
-                    const updatedPublishedTiles = {
-                        layer0: { ...publishedTiles.layer0 },
-                        layer1: { ...publishedTiles.layer1 },
-                        layer2: { ...publishedTiles.layer2 }
-                    };
-                    keysToDelete.forEach((k) => {
-                        delete updatedPublishedTiles[layerKey][k];
-                    });
-
-                    const response = await fetch('/api/custom-tiles', {
-                        method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json'
-                        },
-                        body: JSON.stringify({
-                            userId: userId,
-                            customTiles: updatedPublishedTiles
-                        })
-                    });
-
-                    if (!response.ok) {
-                        console.error('Failed to persist tile deletion to database');
-                    } else {
-                        console.log(`Successfully deleted ${keysToDelete.length} tiles from database`);
-                    }
-                } catch (error) {
-                    console.error('Error deleting published tile from database:', error);
-                }
-            }
+            setSelectedCustomAssetId(data.asset.id);
+            setGenPrompt('');
+        } catch (error) {
+            setGenError(error instanceof Error ? error.message : 'Failed to generate asset');
+        } finally {
+            setIsGenerating(false);
         }
     };
 
-    const mergedCustomTiles = useMemo(() => {
-        return {
-            layer0: { ...(publishedTiles.layer0 || {}), ...(customTiles.layer0 || {}) },
-            layer1: { ...(publishedTiles.layer1 || {}), ...(customTiles.layer1 || {}) },
-            layer2: { ...(publishedTiles.layer2 || {}), ...(customTiles.layer2 || {}) }
-        };
-    }, [publishedTiles, customTiles]);
+    const handleDeleteGeneratedAsset = async (assetId: string, e: React.MouseEvent) => {
+        e.stopPropagation();
+        try {
+            const res = await fetch(`/api/build-assets?id=${encodeURIComponent(assetId)}`, {
+                method: 'DELETE',
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && Array.isArray(data.assets)) {
+                setGeneratedAssets(data.assets);
+            } else {
+                setGeneratedAssets(generatedAssets.filter((a) => a.id !== assetId));
+            }
+            if (selectedCustomAssetId === assetId) {
+                setSelectedCustomAssetId(null);
+            }
+        } catch {
+            // Keep UI responsive even if delete fails transiently
+        }
+    };
+
+    const totalPublishedCount = useMemo(() => {
+        const l0 = Object.keys(publishedTiles.layer0 || {}).length;
+        const l1 = Object.values(publishedTiles.layer1 || {}).filter(
+            (v) => !(typeof v === 'object' && v !== null && v.isSecondaryTile)
+        ).length;
+        const l2 = Object.keys(publishedTiles.layer2 || {}).length;
+        return l0 + l1 + l2;
+    }, [publishedTiles]);
 
     return (
-        <BaseTabContent isActive={isActive} withPadding={false} className={isDarkMode ? 'bg-[#2F333B]' : 'bg-white'}>
-            <div className="flex h-full w-full flex-col items-center overflow-y-auto scrollbar-hide px-6">
-                <div className="mt-8 flex w-full max-w-4xl flex-col items-center gap-4 pb-8">
-                    <div className={cn(
-                        "inline-flex flex-col items-start justify-start gap-1 self-stretch rounded px-2.5 py-2 outline-1 outline-offset-[-1px]",
-                        isDarkMode
-                            ? 'bg-[#2A2040] outline-[#5A4070]'
-                            : 'bg-[#faf4fe] outline-[#d7c1e5]'
-                    )}>
-                        <p className={cn("justify-start text-base font-bold", isDarkMode ? 'text-[#C0A9F1]' : 'text-[#87659e]')}>Build Mode</p>
-                        <p className={cn("justify-start text-sm font-normal", isDarkMode ? 'text-[#D4B8E8]' : 'text-[#b68ed2]')}>
-                            {selectedTab === 'item'
-                                ? 'Select an item and click on the map to place it.'
-                                : 'Map editing coming soon!'}
-                        </p>
-                    </div>
-
-                    <div className="relative mb-4 aspect-square w-full overflow-hidden rounded-lg" style={{ touchAction: 'none', WebkitUserSelect: 'none', userSelect: 'none' }}>
+        <BaseTabContent isActive={isActive} withPadding={false}>
+            <div
+                className={cn(
+                    'flex h-full w-full flex-col overflow-hidden',
+                    isDarkMode ? 'bg-[#2F333B] text-white' : 'bg-[#F8F9FA] text-[#2F333B]'
+                )}
+            >
+                {/* Mobile Only: Embedded Interactive Map Preview */}
+                {!isDesktop && (
+                    <div
+                        className="relative w-full shrink-0 border-b border-black/10"
+                        style={{ height: '40vh', minHeight: '220px', maxHeight: '340px' }}
+                    >
                         <TileMap
                             mapData={mapData}
-                            tileSize={tileSize}
+                            tileSize={TILE_SIZE}
                             playerPosition={playerPosition}
-                            agents={[]}
-                            customTiles={mergedCustomTiles}
-                            buildMode={selectedTab === 'item' ? 'paint' : 'view'}
-                            onTileClick={selectedTab === 'item' ? handleTileClick : undefined}
-                            onDeleteTile={selectedTab === 'item' ? handleDeleteTile : undefined}
+                            agents={agents}
+                            customTiles={effectiveTiles}
+                            draftTiles={customTiles}
+                            layerVisibility={{ 0: true, 1: true, 2: true }}
+                            buildMode="paint"
+                            buildTool={activeTool}
+                            buildCategory={selectedCategory}
+                            buildPreviewImage={previewImage}
+                            showGrid={showGrid}
+                            checkPlaceAllowedMaps={false}
+                            onTileClick={onBuildTileClick}
+                            onRightClickTile={onBuildEraseAt}
+                            onBuildStrokeStart={onBuildStrokeStart}
                             playerDirection={playerDirection}
                             playerIsMoving={isPlayerMoving}
                             collisionMap={collisionMap}
-                            selectedItemDimensions={selectedItem !== null ? ITEM_DIMENSIONS[selectedItem] : null}
-                            enableZoom={false}
-                            zoomControls="both"
-                            // fixedZoom={0.5}
+                            selectedItemDimensions={selectedDimensions}
+                            isPositionValid={isPositionValid}
+                            enableZoom={true}
+                            zoomControls="buttons"
                             hideCoordinates={true}
                         />
-                        {!isDesktop && (
-                            <div className="absolute -bottom-20 left-1/2 z-20 -translate-x-1/2 transform">
-                                <PlayerJoystick
-                                    onMove={handleMobileMove}
-                                    disabled={isAutonomous}
-                                    baseColor="#00000050"
-                                    stickColor="#FFF"
-                                    size={100}
-                                />
+                        <div className="pointer-events-auto absolute bottom-3 left-3 z-20">
+                            <PlayerJoystick
+                                onMove={handleMobileMove}
+                                disabled={isAutonomous}
+                                baseColor="#00000050"
+                                stickColor="#FFF"
+                                size={96}
+                            />
+                        </div>
+                    </div>
+                )}
+
+                {/* Desktop Header */}
+                {isDesktop && (
+                    <div className="shrink-0 border-b border-white/10 px-5 pt-4 pb-3">
+                        <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#7F4FE8]/25 text-[#C0A9F1]">
+                                    <Hammer className="h-4 w-4" />
+                                </div>
+                                <div>
+                                    <h2 className="text-base font-bold text-white">Build Mode</h2>
+                                    <p className="text-xs text-[#A0AAB5]">
+                                        {currentVillageName || 'World'} · [{worldPosition.x}, {worldPosition.y}]
+                                    </p>
+                                </div>
                             </div>
+                            <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-medium text-[#CAD0D7]">
+                                {totalPublishedCount} live
+                            </span>
+                        </div>
+                        <p className="mt-2 text-xs leading-relaxed text-[#A0AAB5]">
+                            Click or drag on the map to paint terrain & place buildings. Right-click to erase.
+                        </p>
+                    </div>
+                )}
+
+                {/* Controls Area */}
+                <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3">
+                    {/* Primary Tool Bar: Paint / Erase / Undo / Redo / Grid / Discard */}
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                        <div
+                            className={cn(
+                                'inline-flex rounded-lg p-1',
+                                isDarkMode ? 'bg-[#23262D]' : 'bg-white border border-[#DEE2E6]'
+                            )}
+                        >
+                            <button
+                                type="button"
+                                data-testid="build-tool-paint"
+                                onClick={() => setActiveTool('paint')}
+                                className={cn(
+                                    'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer',
+                                    activeTool === 'paint'
+                                        ? 'bg-[#7F4FE8] text-white shadow-sm'
+                                        : isDarkMode
+                                            ? 'text-[#A0AAB5] hover:text-white'
+                                            : 'text-[#606B77] hover:text-[#2F333B]'
+                                )}
+                            >
+                                <Paintbrush className="h-3.5 w-3.5" />
+                                Paint
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="build-tool-erase"
+                                onClick={() => setActiveTool('erase')}
+                                className={cn(
+                                    'inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer',
+                                    activeTool === 'erase'
+                                        ? 'bg-red-500 text-white shadow-sm'
+                                        : isDarkMode
+                                            ? 'text-[#A0AAB5] hover:text-white'
+                                            : 'text-[#606B77] hover:text-[#2F333B]'
+                                )}
+                            >
+                                <Eraser className="h-3.5 w-3.5" />
+                                Erase
+                            </button>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                            <button
+                                type="button"
+                                data-testid="build-undo"
+                                onClick={undo}
+                                disabled={history.length === 0}
+                                title="Undo (Ctrl+Z)"
+                                aria-label="Undo"
+                                className={cn(
+                                    'flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
+                                    isDarkMode
+                                        ? 'border-white/15 bg-[#3A3F49] text-white hover:bg-[#474D59]'
+                                        : 'border-[#DEE2E6] bg-white text-[#2F333B] hover:bg-gray-100'
+                                )}
+                            >
+                                <Undo2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="build-redo"
+                                onClick={redo}
+                                disabled={future.length === 0}
+                                title="Redo (Ctrl+Shift+Z)"
+                                aria-label="Redo"
+                                className={cn(
+                                    'flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
+                                    isDarkMode
+                                        ? 'border-white/15 bg-[#3A3F49] text-white hover:bg-[#474D59]'
+                                        : 'border-[#DEE2E6] bg-white text-[#2F333B] hover:bg-gray-100'
+                                )}
+                            >
+                                <Redo2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="build-toggle-grid"
+                                onClick={toggleGrid}
+                                title="Toggle Tile Grid"
+                                aria-label="Toggle Tile Grid"
+                                className={cn(
+                                    'flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer',
+                                    showGrid
+                                        ? 'border-[#9F7AEA] bg-[#7F4FE8]/25 text-[#C0A9F1]'
+                                        : isDarkMode
+                                            ? 'border-white/15 bg-[#3A3F49] text-[#A0AAB5] hover:text-white'
+                                            : 'border-[#DEE2E6] bg-white text-[#606B77] hover:bg-gray-100'
+                                )}
+                            >
+                                <Grid3X3 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                                type="button"
+                                data-testid="build-discard"
+                                onClick={clearDrafts}
+                                disabled={pendingChanges.total === 0}
+                                title="Discard Unpublished Drafts"
+                                aria-label="Discard Drafts"
+                                className={cn(
+                                    'flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-40',
+                                    isDarkMode
+                                        ? 'border-white/15 bg-[#3A3F49] text-red-300 hover:bg-red-500/20'
+                                        : 'border-[#DEE2E6] bg-white text-red-600 hover:bg-red-50'
+                                )}
+                            >
+                                <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                        </div>
+                    </div>
+
+                    {/* Category Tabs: Map & Item */}
+                    <div
+                        className={cn(
+                            'mb-3 grid grid-cols-2 rounded-lg p-1',
+                            isDarkMode ? 'bg-[#23262D]' : 'bg-[#E9ECEF]'
                         )}
-                    </div>
-
-                    <div className="flex w-full flex-row gap-0 self-stretch">
-                        <div
-                            onClick={() => {
-                                setSelectedTab('map');
-                                setSelectedItem(null);
-                            }}
+                    >
+                        <button
+                            type="button"
+                            data-testid="build-tab-map"
+                            onClick={() => setSelectedCategory('map')}
                             className={cn(
-                                'flex flex-1 cursor-pointer items-center justify-center border-b-2 pb-2 font-semibold text-[#838d9d]',
-                                selectedTab === 'map'
-                                    ? `border-b-[#854CFF] ${isDarkMode ? 'text-white' : 'text-[#2f333b]'}`
-                                    : isDarkMode ? 'border-b-[#4A4E56]' : 'border-b-[#EAEAEA]'
+                                'rounded-md py-2 text-xs font-bold transition-all cursor-pointer',
+                                selectedCategory === 'map'
+                                    ? isDarkMode
+                                        ? 'bg-[#3A3F49] text-white shadow-sm'
+                                        : 'bg-white text-[#2F333B] shadow-sm'
+                                    : isDarkMode
+                                        ? 'text-[#A0AAB5] hover:text-white'
+                                        : 'text-[#606B77] hover:text-[#2F333B]'
                             )}
                         >
-                            Map
-                        </div>
-                        <div
-                            onClick={() => setSelectedTab('item')}
+                            Map Terrain
+                        </button>
+                        <button
+                            type="button"
+                            data-testid="build-tab-item"
+                            onClick={() => setSelectedCategory('item')}
                             className={cn(
-                                'flex flex-1 cursor-pointer items-center justify-center border-b-2 pb-2 font-semibold text-[#838d9d]',
-                                selectedTab === 'item'
-                                    ? `border-b-[#854CFF] ${isDarkMode ? 'text-white' : 'text-[#2f333b]'}`
-                                    : isDarkMode ? 'border-b-[#4A4E56]' : 'border-b-[#EAEAEA]'
+                                'rounded-md py-2 text-xs font-bold transition-all cursor-pointer',
+                                selectedCategory === 'item'
+                                    ? isDarkMode
+                                        ? 'bg-[#3A3F49] text-white shadow-sm'
+                                        : 'bg-white text-[#2F333B] shadow-sm'
+                                    : isDarkMode
+                                        ? 'text-[#A0AAB5] hover:text-white'
+                                        : 'text-[#606B77] hover:text-[#2F333B]'
                             )}
                         >
-                            Item
-                        </div>
+                            Buildings & Trees
+                        </button>
                     </div>
-                    <div className="grid w-full grid-cols-3 gap-4">
-                        {Array.from({ length: 6 }).map((_, index) => {
-                            const isPlaced = true // placedItems.has(index);
-                            // FIXME(yoojin): Disable item selection for now
-                            const isDisabled = true; // selectedTab !== 'item' || isPlaced;
 
-                            return (
-                                <div
-                                    key={index}
-                                    onClick={() => handleItemClick(index)}
+                    {/* AI Asset Generator (powered by ainize.ai/models) */}
+                    <form
+                        onSubmit={handleGenerateAsset}
+                        data-testid="build-ai-generator"
+                        className={cn(
+                            'mb-3 rounded-xl border p-3',
+                            isDarkMode
+                                ? 'border-[#9F7AEA]/30 bg-[#262A31]'
+                                : 'border-[#D8CCFA] bg-white'
+                        )}
+                    >
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-1.5">
+                                <Sparkles className="h-3.5 w-3.5 text-[#C0A9F1]" />
+                                <span className="text-xs font-bold">
+                                    AI Asset Generator
+                                </span>
+                            </div>
+                            <a
+                                href="https://ainize.ai/models"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-[10px] font-semibold text-[#C0A9F1] hover:underline"
+                            >
+                                ainize.ai/models
+                            </a>
+                        </div>
+
+                        <div className="flex gap-1.5">
+                            <input
+                                type="text"
+                                value={genPrompt}
+                                onChange={(e) => setGenPrompt(e.target.value)}
+                                disabled={isGenerating}
+                                maxLength={300}
+                                data-testid="build-ai-prompt"
+                                placeholder={
+                                    selectedCategory === 'map'
+                                        ? 'e.g. cherry blossom cobblestone path'
+                                        : 'e.g. cozy cyberpunk ramen shop'
+                                }
+                                className={cn(
+                                    'min-w-0 flex-1 rounded-lg border px-2.5 py-1.5 text-xs outline-none transition-colors',
+                                    isDarkMode
+                                        ? 'border-white/15 bg-[#1E2127] text-white placeholder:text-[#7D8793] focus:border-[#9F7AEA]'
+                                        : 'border-[#DEE2E6] bg-[#F8F9FA] text-[#2F333B] placeholder:text-[#8B95A1] focus:border-[#7F4FE8]'
+                                )}
+                            />
+                            <button
+                                type="submit"
+                                disabled={isGenerating || genPrompt.trim().length < 2}
+                                data-testid="build-ai-generate-btn"
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#7F4FE8] px-3 py-1.5 text-xs font-bold text-white transition-colors hover:bg-[#6E3FD6] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                            >
+                                {isGenerating ? (
+                                    <>
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        Gen…
+                                    </>
+                                ) : (
+                                    <>
+                                        <Sparkles className="h-3.5 w-3.5" />
+                                        Create
+                                    </>
+                                )}
+                            </button>
+                        </div>
+
+                        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                            <label className="flex items-center gap-1.5 text-[11px]">
+                                <span className={isDarkMode ? 'text-[#A0AAB5]' : 'text-[#606B77]'}>Model:</span>
+                                <select
+                                    value={effectiveModel}
+                                    onChange={(e) => setGenModel(e.target.value)}
+                                    disabled={isGenerating}
+                                    data-testid="build-ai-model-select"
                                     className={cn(
-                                        'relative flex aspect-square items-center justify-center rounded-lg transition-all',
-                                        isDarkMode ? 'bg-[#222529]' : 'bg-[#EDEFF2]',
-                                        selectedTab === 'item' && !isPlaced
-                                            ? 'cursor-pointer hover:scale-105 hover:shadow-lg'
-                                            : 'cursor-not-allowed',
-                                        isDisabled && 'opacity-40',
-                                        selectedTab === 'item' && selectedItem === index && !isPlaced
-                                            ? 'ring-4 ring-[#854CFF] ring-offset-2'
-                                            : ''
+                                        'rounded-md border px-2 py-0.5 text-[11px] font-medium outline-none',
+                                        isDarkMode
+                                            ? 'border-white/15 bg-[#1E2127] text-white'
+                                            : 'border-[#DEE2E6] bg-[#F8F9FA] text-[#2F333B]'
                                     )}
                                 >
-                                    <Image
-                                        src={`/tempBuild/${selectedTab}/${index + 1}.png`}
-                                        alt={`${selectedTab} ${index + 1}`}
-                                        width={300}
-                                        height={300}
-                                        className={cn(
-                                            'h-[30%] w-[30%] rounded-lg object-contain',
-                                            isPlaced && 'grayscale'
-                                        )}
-                                    />
-                                    {/* {isPlaced && (
-                                        <div className="absolute inset-0 flex items-center justify-center">
-                                            <div className="rounded-full bg-black/70 px-3 py-1 text-xs font-semibold text-white">
-                                                Placed
-                                            </div>
-                                        </div>
-                                    )} */}
+                                    {availableImageModels.map((modelId) => (
+                                        <option key={modelId} value={modelId}>
+                                            {modelId}
+                                        </option>
+                                    ))}
+                                </select>
+                            </label>
+
+                            {selectedCategory === 'item' && (
+                                <div className="flex items-center gap-1">
+                                    <span className={cn('text-[11px]', isDarkMode ? 'text-[#A0AAB5]' : 'text-[#606B77]')}>
+                                        Size:
+                                    </span>
+                                    {ITEM_SIZE_PRESETS.map((preset, idx) => (
+                                        <button
+                                            key={preset.label}
+                                            type="button"
+                                            onClick={() => setGenSizeIdx(idx)}
+                                            className={cn(
+                                                'rounded px-1.5 py-0.5 text-[10px] font-bold transition-colors cursor-pointer',
+                                                genSizeIdx === idx
+                                                    ? 'bg-[#7F4FE8] text-white'
+                                                    : isDarkMode
+                                                        ? 'bg-[#3A3F49] text-[#CAD0D7] hover:bg-[#474D59]'
+                                                        : 'bg-[#E9ECEF] text-[#495057] hover:bg-gray-200'
+                                            )}
+                                        >
+                                            {preset.label}
+                                        </button>
+                                    ))}
                                 </div>
-                            );
-                        })}
-                    </div>
-                    {/* {selectedTab === 'item' ? (
-                        <button
-                            onClick={onPublishTiles}
+                            )}
+                        </div>
+
+                        {genError && (
+                            <p data-testid="build-ai-error" className="mt-2 text-[11px] text-red-400">
+                                {genError}
+                            </p>
+                        )}
+                    </form>
+
+                    {/* Map Terrain Palette */}
+                    {selectedCategory === 'map' && (
+                        <div className="space-y-3">
+                            {/* Brush Size Selector */}
+                            <div className="flex items-center justify-between">
+                                <span className={cn('text-xs font-semibold', isDarkMode ? 'text-[#CAD0D7]' : 'text-[#606B77]')}>
+                                    Brush Size
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                    {BRUSH_SIZES.map((size) => (
+                                        <button
+                                            key={size}
+                                            type="button"
+                                            data-testid={`build-brush-${size}`}
+                                            onClick={() => setBrushSize(size)}
+                                            className={cn(
+                                                'rounded-md px-2.5 py-1 text-xs font-bold transition-colors cursor-pointer',
+                                                brushSize === size
+                                                    ? 'bg-[#7F4FE8] text-white'
+                                                    : isDarkMode
+                                                        ? 'bg-[#3A3F49] text-[#CAD0D7] hover:bg-[#474D59]'
+                                                        : 'bg-white border border-[#DEE2E6] text-[#606B77] hover:bg-gray-100'
+                                            )}
+                                        >
+                                            {size}×{size}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            {/* AI Generated Terrain Tiles */}
+                            {categoryGeneratedAssets.length > 0 && (
+                                <div>
+                                    <p className={cn('mb-1.5 text-[11px] font-semibold uppercase tracking-wider', isDarkMode ? 'text-[#C0A9F1]' : 'text-[#7F4FE8]')}>
+                                        AI Generated Terrain
+                                    </p>
+                                    <div className="grid grid-cols-3 gap-2.5">
+                                        {categoryGeneratedAssets.map((asset) => {
+                                            const isSelected = activeTool === 'paint' && selectedCustomAssetId === asset.id;
+                                            return (
+                                                <div
+                                                    key={asset.id}
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    data-testid={`build-ai-asset-${asset.id}`}
+                                                    title={`${asset.prompt} (${asset.model})`}
+                                                    onClick={() => setSelectedCustomAssetId(asset.id)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' || e.key === ' ') {
+                                                            e.preventDefault();
+                                                            setSelectedCustomAssetId(asset.id);
+                                                        }
+                                                    }}
+                                                    className={cn(
+                                                        'group relative flex flex-col items-center gap-1.5 rounded-xl border-2 p-2.5 transition-all cursor-pointer',
+                                                        isSelected
+                                                            ? 'border-[#9F7AEA] bg-[#7F4FE8]/20 shadow-sm'
+                                                            : isDarkMode
+                                                                ? 'border-white/10 bg-[#3A3F49] hover:border-white/30'
+                                                                : 'border-[#DEE2E6] bg-white hover:border-[#9F7AEA]/60'
+                                                    )}
+                                                >
+                                                    <span className="absolute top-1.5 left-1.5 rounded bg-[#7F4FE8] px-1 py-0.5 text-[9px] font-bold text-white">
+                                                        AI
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => handleDeleteGeneratedAsset(asset.id, e)}
+                                                        title="Remove from palette"
+                                                        aria-label={`Delete ${asset.label}`}
+                                                        className="absolute top-1 right-1 hidden h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white hover:bg-red-500 group-hover:flex cursor-pointer"
+                                                    >
+                                                        <X className="h-2.5 w-2.5" />
+                                                    </button>
+                                                    <div className="mt-2 h-14 w-14 overflow-hidden rounded-lg border border-black/15">
+                                                        <img
+                                                            src={asset.image}
+                                                            alt={asset.label}
+                                                            draggable={false}
+                                                            className="h-full w-full object-cover"
+                                                            style={{ imageRendering: 'pixelated' }}
+                                                        />
+                                                    </div>
+                                                    <span className="w-full truncate text-center text-[11px] font-semibold">
+                                                        {asset.label}
+                                                    </span>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Built-in Terrain Tiles Grid */}
+                            <div className="grid grid-cols-3 gap-2.5">
+                                {BUILD_MAP_TILES.map((tile) => {
+                                    const isSelected = activeTool === 'paint' && !selectedCustomAssetId && selectedMapTileIndex === tile.index;
+                                    return (
+                                        <button
+                                            key={tile.id}
+                                            type="button"
+                                            data-testid={`build-map-tile-${tile.index}`}
+                                            onClick={() => handleMapTileSelect(tile.index)}
+                                            className={cn(
+                                                'group flex flex-col items-center gap-1.5 rounded-xl border-2 p-2.5 transition-all cursor-pointer',
+                                                isSelected
+                                                    ? 'border-[#9F7AEA] bg-[#7F4FE8]/20 shadow-sm'
+                                                    : isDarkMode
+                                                        ? 'border-white/10 bg-[#3A3F49] hover:border-white/30'
+                                                        : 'border-[#DEE2E6] bg-white hover:border-[#9F7AEA]/60'
+                                            )}
+                                        >
+                                            <div className="h-14 w-14 overflow-hidden rounded-lg border border-black/15">
+                                                <img
+                                                    src={tile.image}
+                                                    alt={tile.label}
+                                                    draggable={false}
+                                                    className="h-full w-full object-cover"
+                                                    style={{ imageRendering: 'pixelated' }}
+                                                />
+                                            </div>
+                                            <span
+                                                className={cn(
+                                                    'text-xs font-semibold',
+                                                    isSelected
+                                                        ? isDarkMode
+                                                            ? 'text-white'
+                                                            : 'text-[#5A32B8]'
+                                                        : isDarkMode
+                                                            ? 'text-[#CAD0D7]'
+                                                            : 'text-[#495057]'
+                                                )}
+                                            >
+                                                {tile.label}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Items Palette (Buildings & Trees) */}
+                    {selectedCategory === 'item' && (
+                        <div className="space-y-3">
+                            {categoryGeneratedAssets.length > 0 && (
+                                <div>
+                                    <p className={cn('mb-1.5 text-[11px] font-semibold uppercase tracking-wider', isDarkMode ? 'text-[#C0A9F1]' : 'text-[#7F4FE8]')}>
+                                        AI Generated Structures
+                                    </p>
+                                    <div className="grid grid-cols-3 gap-2.5">
+                                        {categoryGeneratedAssets.map((asset) => {
+                                            const isSelected = activeTool === 'paint' && selectedCustomAssetId === asset.id;
+                                            return (
+                                                <div
+                                                    key={asset.id}
+                                                    role="button"
+                                                    tabIndex={0}
+                                                    data-testid={`build-ai-asset-${asset.id}`}
+                                                    title={`${asset.prompt} (${asset.model})`}
+                                                    onClick={() => setSelectedCustomAssetId(asset.id)}
+                                                    onKeyDown={(e) => {
+                                                        if (e.key === 'Enter' || e.key === ' ') {
+                                                            e.preventDefault();
+                                                            setSelectedCustomAssetId(asset.id);
+                                                        }
+                                                    }}
+                                                    className={cn(
+                                                        'group relative flex flex-col items-center gap-1.5 rounded-xl border-2 p-2.5 transition-all cursor-pointer',
+                                                        isSelected
+                                                            ? 'border-[#9F7AEA] bg-[#7F4FE8]/20 shadow-sm'
+                                                            : isDarkMode
+                                                                ? 'border-white/10 bg-[#3A3F49] hover:border-white/30'
+                                                                : 'border-[#DEE2E6] bg-white hover:border-[#9F7AEA]/60'
+                                                    )}
+                                                >
+                                                    <span className="absolute top-1.5 left-1.5 rounded bg-[#7F4FE8] px-1 py-0.5 text-[9px] font-bold text-white">
+                                                        AI {asset.width}×{asset.height}
+                                                    </span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={(e) => handleDeleteGeneratedAsset(asset.id, e)}
+                                                        title="Remove from palette"
+                                                        aria-label={`Delete ${asset.label}`}
+                                                        className="absolute top-1 right-1 hidden h-4 w-4 items-center justify-center rounded-full bg-black/60 text-white hover:bg-red-500 group-hover:flex cursor-pointer"
+                                                    >
+                                                        <X className="h-2.5 w-2.5" />
+                                                    </button>
+                                                    <div className="mt-3 flex h-16 w-full items-center justify-center">
+                                                        <img
+                                                            src={asset.image}
+                                                            alt={asset.label}
+                                                            draggable={false}
+                                                            className="max-h-16 max-w-full rounded object-contain"
+                                                            style={{ imageRendering: 'pixelated' }}
+                                                        />
+                                                    </div>
+                                                    <span className="w-full truncate text-center text-[11px] font-semibold leading-tight">
+                                                        {asset.label}
+                                                    </span>
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-3 gap-2.5">
+                                {BUILD_ITEMS.map((item) => {
+                                    const isSelected = activeTool === 'paint' && !selectedCustomAssetId && selectedItemIndex === item.index;
+                                    const placedCount = placedItemCounts[item.index] || 0;
+                                    return (
+                                        <button
+                                            key={item.id}
+                                            type="button"
+                                            data-testid={`build-item-${item.index}`}
+                                            onClick={() => handleItemSelect(item.index)}
+                                            className={cn(
+                                                'relative flex flex-col items-center gap-1.5 rounded-xl border-2 p-2.5 transition-all cursor-pointer',
+                                                isSelected
+                                                    ? 'border-[#9F7AEA] bg-[#7F4FE8]/20 shadow-sm'
+                                                    : isDarkMode
+                                                        ? 'border-white/10 bg-[#3A3F49] hover:border-white/30'
+                                                        : 'border-[#DEE2E6] bg-white hover:border-[#9F7AEA]/60'
+                                            )}
+                                        >
+                                            <span
+                                                className={cn(
+                                                    'absolute top-1.5 left-1.5 rounded px-1.5 py-0.5 text-[10px] font-bold',
+                                                    isDarkMode ? 'bg-black/50 text-[#CAD0D7]' : 'bg-black/10 text-[#495057]'
+                                                )}
+                                            >
+                                                {item.width}×{item.height}
+                                            </span>
+                                            {placedCount > 0 && (
+                                                <span className="absolute top-1.5 right-1.5 rounded-full bg-[#7F4FE8] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                                                    ×{placedCount}
+                                                </span>
+                                            )}
+                                            <div className="mt-3 flex h-16 w-full items-center justify-center">
+                                                <img
+                                                    src={item.image}
+                                                    alt={item.label}
+                                                    draggable={false}
+                                                    className="max-h-16 max-w-full object-contain"
+                                                    style={{ imageRendering: 'pixelated' }}
+                                                />
+                                            </div>
+                                            <span
+                                                className={cn(
+                                                    'text-center text-[11px] font-semibold leading-tight',
+                                                    isSelected
+                                                        ? isDarkMode
+                                                            ? 'text-white'
+                                                            : 'text-[#5A32B8]'
+                                                        : isDarkMode
+                                                            ? 'text-[#CAD0D7]'
+                                                            : 'text-[#495057]'
+                                                )}
+                                            >
+                                                {item.label}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Action Hint / Validation Feedback */}
+                    {actionHint && (
+                        <div
+                            data-testid="build-action-hint"
                             className={cn(
-                                'shadow-2sm mb-20 inline-flex h-14 w-full items-center justify-center gap-2.5 rounded bg-[#854CFF] px-3 py-2',
-                                isPublishing ? 'cursor-not-allowed' : 'cursor-pointer'
+                                'mt-3 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs',
+                                isDarkMode
+                                    ? 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                                    : 'border-amber-300 bg-amber-50 text-amber-900'
                             )}
                         >
-                            <p className="justify-start text-xl text-white">
-                                {isPublishing ? 'Publishing...' : 'Publish Items'}
-                            </p>
-                        </button>
-                    ) : ( */}
-                        <div className={cn(
-                            "shadow-2sm mb-20 inline-flex h-14 w-full cursor-not-allowed items-center justify-center gap-2.5 rounded px-3 py-2",
-                            isDarkMode ? 'bg-[#5F666F]' : 'bg-[#99a1ae]'
-                        )}>
-                            <p className="justify-start text-xl text-white">Coming Soon</p>
+                            <span>{actionHint}</span>
+                            <button
+                                type="button"
+                                onClick={() => setActionHint(null)}
+                                className="shrink-0 opacity-70 hover:opacity-100 cursor-pointer"
+                                aria-label="Dismiss hint"
+                            >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                            </button>
                         </div>
-                    {/* )} */}
+                    )}
+
+                    {/* Publish Status Banner */}
+                    {publishStatus && (
+                        <div
+                            data-testid="build-publish-status"
+                            className={cn(
+                                'mt-3 rounded-lg border px-3 py-2 text-xs font-medium',
+                                publishStatus.type === 'success'
+                                    ? isDarkMode
+                                        ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+                                        : 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                                    : isDarkMode
+                                        ? 'border-red-400/40 bg-red-500/15 text-red-200'
+                                        : 'border-red-300 bg-red-50 text-red-800'
+                            )}
+                        >
+                            {publishStatus.message}
+                        </div>
+                    )}
+                </div>
+
+                {/* Sticky Footer: Pending Summary + Publish CTA */}
+                <div
+                    className={cn(
+                        'shrink-0 border-t px-4 py-3',
+                        isDarkMode ? 'border-white/10 bg-[#262A31]' : 'border-[#DEE2E6] bg-white'
+                    )}
+                >
+                    <div className="mb-2 flex items-center justify-between text-xs">
+                        <span className={isDarkMode ? 'text-[#A0AAB5]' : 'text-[#606B77]'}>
+                            {pendingChanges.total > 0
+                                ? `${pendingChanges.added} added · ${pendingChanges.removed} removed`
+                                : 'No unpublished changes'}
+                        </span>
+                        {!isLoggedIn && pendingChanges.total > 0 && (
+                            <span className="font-semibold text-[#C0A9F1]">Login required to save</span>
+                        )}
+                    </div>
+                    <button
+                        type="button"
+                        data-testid="build-publish-btn"
+                        onClick={handlePublishClick}
+                        disabled={isPublishing || pendingChanges.total === 0}
+                        className={cn(
+                            'flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold transition-all cursor-pointer disabled:cursor-not-allowed',
+                            pendingChanges.total > 0 && !isPublishing
+                                ? 'bg-[#7F4FE8] text-white shadow-md hover:bg-[#6E3FD6] active:scale-[0.99]'
+                                : isDarkMode
+                                    ? 'bg-[#3A3F49] text-[#7D8793]'
+                                    : 'bg-[#E9ECEF] text-[#8B95A1]'
+                        )}
+                    >
+                        {isPublishing ? (
+                            <>
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                                Publishing...
+                            </>
+                        ) : (
+                            <>
+                                <Upload className="h-4 w-4" />
+                                {pendingChanges.total > 0
+                                    ? `Publish Changes (${pendingChanges.total})`
+                                    : 'Publish Changes'}
+                            </>
+                        )}
+                    </button>
                 </div>
             </div>
         </BaseTabContent>

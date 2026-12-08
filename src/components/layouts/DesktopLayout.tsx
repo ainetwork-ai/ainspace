@@ -33,6 +33,9 @@ export default function DesktopLayout({
     publishStatus,
     userId,
     onPublishTiles,
+    onBuildTileClick,
+    onBuildEraseAt,
+    onBuildStrokeStart,
 }: LayoutProps) {
     // Logged in via wallet, email (EPIC20), or kiosk (EPIC18) — any backend session.
     const isLoggedIn = useUserStore((s) => s.isLoggedIn());
@@ -81,6 +84,10 @@ export default function DesktopLayout({
                         publishStatus={publishStatus}
                         userId={userId}
                         onPublishTiles={onPublishTiles}
+                        isPositionValid={isPositionValid}
+                        onBuildTileClick={onBuildTileClick}
+                        onBuildEraseAt={onBuildEraseAt}
+                        onBuildStrokeStart={onBuildStrokeStart}
                     />
                     <AgentTab
                         isActive={activeTab === 'agent'}
@@ -136,6 +143,7 @@ export default function DesktopLayout({
                 <MapTab
                     isActive={true}
                     isDesktop={true}
+                    isBuildTabActive={activeTab === 'build'}
                     publishedTiles={publishedTiles}
                     customTiles={customTiles}
                     collisionMap={collisionMap}
@@ -144,6 +152,9 @@ export default function DesktopLayout({
                     onHUDOffChange={onHUDOffChange}
                     isPositionValid={isPositionValid}
                     onPlaceAgentAtPosition={onPlaceAgentAtPosition}
+                    onBuildTileClick={onBuildTileClick}
+                    onBuildEraseAt={onBuildEraseAt}
+                    onBuildStrokeStart={onBuildStrokeStart}
                 />
             </div>
         </div>

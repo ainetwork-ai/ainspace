@@ -31,6 +31,9 @@ export interface LayoutProps {
     publishStatus: { type: 'success' | 'error'; message: string } | null;
     userId: string | null;
     onPublishTiles: () => void;
+    onBuildTileClick: (worldX: number, worldY: number) => void;
+    onBuildEraseAt: (worldX: number, worldY: number) => void;
+    onBuildStrokeStart: () => void;
 }
 
 export default function MobileLayout({
@@ -50,6 +53,9 @@ export default function MobileLayout({
     publishStatus,
     userId,
     onPublishTiles,
+    onBuildTileClick,
+    onBuildEraseAt,
+    onBuildStrokeStart,
 }: LayoutProps) {
     const isWalletModalOpen = useUIStore((s) => s.isWalletModalOpen);
     const setWalletModalOpen = useUIStore((s) => s.setWalletModalOpen);
@@ -80,6 +86,10 @@ export default function MobileLayout({
                         publishStatus={publishStatus}
                         userId={userId}
                         onPublishTiles={onPublishTiles}
+                        isPositionValid={isPositionValid}
+                        onBuildTileClick={onBuildTileClick}
+                        onBuildEraseAt={onBuildEraseAt}
+                        onBuildStrokeStart={onBuildStrokeStart}
                     />
                     <AgentTab
                         isActive={activeTab === 'agent'}

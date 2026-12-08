@@ -30,19 +30,44 @@ export async function GET(request: NextRequest) {
       if (keys.length > 0) {
         const storage = await getStorageClient();
         const values = await storage.mGet(keys);
-        agents = values
+        const parsed = values
           .filter(value => value !== null)
-          .map(value => JSON.parse(value!))
-          .filter(agent => agent && agent.url && agent.card)
-          .filter(agent => {
-            if (address) {
-              return agent.creator && agent.creator === address;
+          .map(value => {
+            try {
+              return JSON.parse(value!) as StoredAgent;
+            } catch {
+              return null;
             }
-            if (villageFilter) {
-              return agent.state?.mapName && villageFilter.has(agent.state.mapName);
+          })
+          .filter((agent): agent is StoredAgent => !!(agent && agent.url && agent.card));
+
+        if (address) {
+          const normalizedAddress = address.toLowerCase();
+          agents = parsed.filter(agent =>
+            agent.creator && agent.creator.toLowerCase() === normalizedAddress
+          );
+        } else if (villageFilter) {
+          const gridSlugCache = new Map<string, string | null>();
+          const matched: StoredAgent[] = [];
+          for (const agent of parsed) {
+            let mapName = agent.state?.mapName;
+            if (!mapName && agent.isPlaced && agent.state?.x !== undefined && agent.state?.y !== undefined) {
+              const { gridX, gridY } = worldToGrid(agent.state.x, agent.state.y);
+              const cacheKey = `${gridX},${gridY}`;
+              if (!gridSlugCache.has(cacheKey)) {
+                const village = await getVillageByGrid(gridX, gridY).catch(() => null);
+                gridSlugCache.set(cacheKey, village?.slug ?? null);
+              }
+              mapName = gridSlugCache.get(cacheKey) ?? undefined;
             }
-            return true;
-          });
+            if (mapName && villageFilter.has(mapName)) {
+              matched.push(mapName !== agent.state?.mapName ? { ...agent, state: { ...agent.state, mapName } } : agent);
+            }
+          }
+          agents = matched;
+        } else {
+          agents = parsed;
+        }
 
         console.log(`Loaded ${agents.length} agents from AIN storage${villageFilter ? ` (villages: ${villagesParam})` : ''}`);
       }

@@ -5,15 +5,29 @@ import { memo, useEffect, useRef, useState } from 'react';
 const FRAMES_PER_DIRECTION = 3;
 const DEFAULT_TOTAL_FRAMES = 12;
 
+const FALLBACK_SPRITE = '/sprite/sprite_default_male.png';
+
 /** Global image cache — each sprite URL is loaded only once. */
 const imageCache = new Map<string, HTMLImageElement>();
+const failedImages = new Set<string>();
 const loadListeners = new Map<string, Set<() => void>>();
 
-function preloadImage(src: string, onLoad?: () => void): () => void {
+function preloadImage(src: string, onLoad?: () => void, onError?: () => void): () => void {
+    if (failedImages.has(src)) {
+        onError?.();
+        return () => {};
+    }
+
     if (!imageCache.has(src)) {
         const img = new Image();
         loadListeners.set(src, new Set());
         img.onload = () => {
+            loadListeners.get(src)?.forEach((cb) => cb());
+            loadListeners.delete(src);
+        };
+        img.onerror = () => {
+            failedImages.add(src);
+            imageCache.delete(src);
             loadListeners.get(src)?.forEach((cb) => cb());
             loadListeners.delete(src);
         };
@@ -29,9 +43,16 @@ function preloadImage(src: string, onLoad?: () => void): () => void {
     }
 
     // Still loading — register listener
-    if (onLoad) {
-        loadListeners.get(src)?.add(onLoad);
-        return () => { loadListeners.get(src)?.delete(onLoad); };
+    if (onLoad || onError) {
+        const cb = () => {
+            if (failedImages.has(src)) {
+                onError?.();
+            } else {
+                onLoad?.();
+            }
+        };
+        loadListeners.get(src)?.add(cb);
+        return () => { loadListeners.get(src)?.delete(cb); };
     }
     return () => {};
 }
@@ -60,12 +81,14 @@ const CSSSprite = memo(function CSSSprite(props: {
     startFrame: number;
 }) {
     const { sprite, width, height, scale = 1, fps, shouldAnimate, startFrame } = props;
-    const [imageLoaded, setImageLoaded] = useState(() => {
-        const img = imageCache.get(sprite);
+    const [useFallback, setUseFallback] = useState(() => failedImages.has(sprite));
+    const effectiveSprite = useFallback ? FALLBACK_SPRITE : sprite;
+    const [, setImageLoaded] = useState(() => {
+        const img = imageCache.get(effectiveSprite);
         return !!(img && img.naturalWidth > 0);
     });
 
-    const totalFrames = getTotalFrames(sprite, width);
+    const totalFrames = getTotalFrames(effectiveSprite, width);
     const clampedStart = Math.min(startFrame, Math.max(totalFrames - 1, 0));
     const maxFrame = Math.min(clampedStart + FRAMES_PER_DIRECTION, totalFrames);
 
@@ -73,9 +96,21 @@ const CSSSprite = memo(function CSSSprite(props: {
     const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
     useEffect(() => {
-        const cleanup = preloadImage(sprite, () => setImageLoaded(true));
-        return cleanup;
+        setUseFallback(failedImages.has(sprite));
     }, [sprite]);
+
+    useEffect(() => {
+        const cleanup = preloadImage(
+            effectiveSprite,
+            () => setImageLoaded(true),
+            () => {
+                if (effectiveSprite !== FALLBACK_SPRITE) {
+                    setUseFallback(true);
+                }
+            }
+        );
+        return cleanup;
+    }, [effectiveSprite]);
 
     useEffect(() => {
         setCurrentFrame(clampedStart);
@@ -110,7 +145,7 @@ const CSSSprite = memo(function CSSSprite(props: {
                 width: displayWidth,
                 height: displayHeight,
                 overflow: 'hidden',
-                backgroundImage: `url(${sprite})`,
+                backgroundImage: `url(${effectiveSprite})`,
                 backgroundPosition: `-${currentFrame * displayWidth}px 0px`,
                 backgroundSize: `${totalFrames * displayWidth}px ${displayHeight}px`,
                 backgroundRepeat: 'no-repeat',

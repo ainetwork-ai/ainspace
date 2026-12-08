@@ -12,7 +12,7 @@ interface DesktopSidebarFooterProps {
     onTabChange: (tab: TabType) => void;
 }
 
-const WALLET_REQUIRED_TABS = ['agent', 'build'] as const;
+const WALLET_REQUIRED_TABS = ['agent'] as const;
 
 export default function DesktopSidebarFooter({ activeTab, onTabChange }: DesktopSidebarFooterProps) {
     const isLoggedIn = useUserStore((state) => state.isLoggedIn());

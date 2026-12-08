@@ -2,7 +2,7 @@ import { test, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { readObject, resetObjectStorageClient } from './object-storage';
+import { readObject, resetObjectStorageClient, validAssetKey } from './object-storage';
 
 // A stand-in blob store. `mode` controls how it answers the next GETs.
 type Mode = 'ok' | 'stall' | 'missing';
@@ -94,4 +94,11 @@ test('readObject honours the caller abort signal', async () => {
 test('readObject maps a 404 to null', async () => {
     mode = 'missing';
     assert.equal(await withDeadline(readObject('villages/v/none.png'), 2_000, 'missing read'), null);
+});
+
+test('validAssetKey permits villages/ and build-assets/ and rejects traversal', () => {
+    assert.equal(validAssetKey('villages/happy-village/map.tmj'), true);
+    assert.equal(validAssetKey('build-assets/item/item_abc123.png'), true);
+    assert.equal(validAssetKey('build-assets/../secrets.txt'), false);
+    assert.equal(validAssetKey('other/foo.png'), false);
 });

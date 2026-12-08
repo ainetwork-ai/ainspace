@@ -18,6 +18,16 @@ import { useAgentBackendUuids } from '@/hooks/useAgentBackendUuids';
 import { useIsDesktop } from '@/hooks/useIsDesktop';
 import DesktopLayout from '@/components/layouts/DesktopLayout';
 import MobileLayout from '@/components/layouts/MobileLayout';
+import {
+    BUILD_ITEMS,
+    BUILD_MAP_TILES,
+    countPendingChanges,
+    createItemTileEntries,
+    getBrushCells,
+    getEffectiveTileLayers,
+    resolveTargetKeysAt,
+    sanitizeTileLayers,
+} from '@/lib/build-mode';
 
 const DEFAULT_VILLAGE_SLUG = 'happy-village';
 
@@ -43,28 +53,53 @@ export default function Home() {
     const {
         customTiles,
         publishedTiles,
+        deletedTiles,
         isPublishing,
         publishStatus,
         collisionMap: globalCollisionMap,
         setCustomTiles,
         setPublishedTiles,
+        setDeletedTiles,
         setSelectedImage,
         setBuildMode,
         setIsPublishing,
         setPublishStatus,
-        setCollisionMap,
+        setActionHint,
+        setGeneratedAssets,
+        setAvailableImageModels,
+        pushHistory,
+        clearDrafts,
+        undo,
+        redo,
         clearPublishStatusAfterDelay
     } = useBuildStore();
     const { worldPosition, userId, visibleAgents } = useGameState();
     const { spawnAgent } = useAgentStore();
     const { address } = useAccount();
     const { signMessageAsync } = useSignMessage();
-    const { setAddress, setPermissions, setLastVerifiedAt, initSessionId, resetSessionId, getSessionId, hasMigratedThreads, setMigratedThreads, isPermissionExpired, verifyPermissions, hydrateBackendAuth, setBackendAuth, clearBackendAuth } = useUserStore();
+    const {
+        backendUser,
+        setAddress,
+        setPermissions,
+        setLastVerifiedAt,
+        initSessionId,
+        resetSessionId,
+        getSessionId,
+        hasMigratedThreads,
+        setMigratedThreads,
+        isPermissionExpired,
+        verifyPermissions,
+        hydrateBackendAuth,
+        setBackendAuth,
+        clearBackendAuth
+    } = useUserStore();
+    const effectiveAddress = address || backendUser?.ainAddress || backendUser?.id || null;
     const { updateAgent: updateUserAgent } = useUserAgentStore();
 
     const [HUDOff, setHUDOff] = useState<boolean>(false);
     const hasInitializedAuth = useRef(false);
     const prevAddressRef = useRef<string | null>(null);
+    const strokeHasPushedHistoryRef = useRef(false);
 
     // Initialize sessionId for guest users on mount
     useEffect(() => {
@@ -306,46 +341,88 @@ export default function Home() {
         return () => clearInterval(intervalId);
     }, [address, isPermissionExpired, verifyPermissions]);
 
-    // useEffect(() => {
-    //     const loadCustomTiles = async () => {
-    //         if (!userId) return;
+    // Load global published custom tiles on mount for all visitors (guests and logged-in users)
+    useEffect(() => {
+        let cancelled = false;
 
-    //         try {
-    //             const response = await fetch(`/api/custom-tiles?userId=${userId}`);
-    //             if (response.ok) {
-    //                 const data = await response.json();
-    //                 if (!data.isDefault && data.tiles) {
-    //                     setPublishedTiles(data.tiles);
-    //                     const totalTiles =
-    //                         Object.keys(data.tiles.layer0 || {}).length +
-    //                         Object.keys(data.tiles.layer1 || {}).length +
-    //                         Object.keys(data.tiles.layer2 || {}).length;
-    //                     console.log(`Loaded ${totalTiles} published tiles from server`);
+        const loadCustomTiles = async () => {
+            try {
+                const query = effectiveAddress ? `?userId=${encodeURIComponent(effectiveAddress)}` : '';
+                const response = await fetch(`/api/custom-tiles${query}`);
+                if (!response.ok) return;
+                const data = await response.json();
+                if (!cancelled && data.tiles) {
+                    const sanitized = sanitizeTileLayers(data.tiles);
+                    setPublishedTiles(sanitized);
+                }
+            } catch (error) {
+                console.error('Failed to load custom tiles:', error);
+            }
+        };
 
-    //                     // Also update collision map with existing layer1 items
-    //                     const layer1Items = data.tiles.layer1 || {};
+        loadCustomTiles();
+        return () => {
+            cancelled = true;
+        };
+    }, [effectiveAddress, setPublishedTiles]);
 
-    //                     // Get current collision map from store to avoid dependency
-    //                     const currentCollisionMap = useBuildStore.getState().collisionMap;
-    //                     const existingCollisionTiles: { [key: string]: boolean } = { ...currentCollisionMap };
+    // Load AI-generated build assets catalog & live ainize.ai/models image model list
+    useEffect(() => {
+        let cancelled = false;
 
-    //                     Object.keys(layer1Items).forEach((key) => {
-    //                         existingCollisionTiles[key] = true;
-    //                     });
+        const loadBuildAssets = async () => {
+            try {
+                const response = await fetch('/api/build-assets');
+                if (!response.ok) return;
+                const data = await response.json();
+                if (cancelled) return;
+                if (Array.isArray(data.assets)) {
+                    setGeneratedAssets(data.assets);
+                }
+                if (Array.isArray(data.models) && data.models.length > 0) {
+                    setAvailableImageModels(
+                        data.models
+                            .map((m: { id?: string }) => m?.id)
+                            .filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)
+                    );
+                }
+            } catch (error) {
+                console.error('Failed to load build assets:', error);
+            }
+        };
 
-    //                     setCollisionMap(existingCollisionTiles);
-    //                     console.log(
-    //                         `Updated collision map with ${Object.keys(layer1Items).length} existing blocked tiles`
-    //                     );
-    //                 }
-    //             }
-    //         } catch (error) {
-    //             console.error('Failed to load custom tiles:', error);
-    //         }
-    //     };
+        loadBuildAssets();
+        return () => {
+            cancelled = true;
+        };
+    }, [setGeneratedAssets, setAvailableImageModels]);
 
-    //     // loadCustomTiles();
-    // }, [userId, setPublishedTiles, setCollisionMap]);
+    // Build Mode keyboard shortcuts (Ctrl/Cmd+Z for undo, Ctrl/Cmd+Shift+Z or Ctrl+Y for redo)
+    useEffect(() => {
+        if (activeTab !== 'build') return;
+
+        const handleBuildShortcuts = (event: KeyboardEvent) => {
+            const target = event.target as HTMLElement | null;
+            if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+                return;
+            }
+            const modifier = event.ctrlKey || event.metaKey;
+            if (modifier && event.key.toLowerCase() === 'z') {
+                event.preventDefault();
+                if (event.shiftKey) {
+                    redo();
+                } else {
+                    undo();
+                }
+            } else if (modifier && event.key.toLowerCase() === 'y') {
+                event.preventDefault();
+                redo();
+            }
+        };
+
+        window.addEventListener('keydown', handleBuildShortcuts);
+        return () => window.removeEventListener('keydown', handleBuildShortcuts);
+    }, [activeTab, undo, redo]);
 
     const handleAgentClick = (agentId: string, agentName: string) => {
         console.log(`Agent clicked: ${agentName} (${agentId})`);
@@ -370,8 +447,8 @@ export default function Home() {
         mapName: string,
         movementMode: MOVEMENT_MODE
     ) => {
-        if (!address) {
-            throw new Error('Address is not connected');
+        if (!effectiveAddress) {
+            throw new Error('Please log in before placing an agent');
         }
 
         console.log('Placing agent at position:', x, y, mapName);
@@ -388,7 +465,7 @@ export default function Home() {
             },
             body: JSON.stringify({
                 url: agent.url,
-                creator: address,
+                creator: effectiveAddress,
                 state: {
                     x: x,
                     y: y,
@@ -437,19 +514,27 @@ export default function Home() {
             mapName: mapName,
             movementMode: movementMode
         });
-    }, [address, spawnAgent, updateUserAgent]);
+    }, [effectiveAddress, spawnAgent, updateUserAgent]);
 
     const handlePublishTiles = async () => {
-        const totalCustomTiles =
-            Object.keys(customTiles.layer0 || {}).length +
-            Object.keys(customTiles.layer1 || {}).length +
-            Object.keys(customTiles.layer2 || {}).length;
+        const pending = countPendingChanges(customTiles, deletedTiles);
+        const publisherId = effectiveAddress || userId;
 
-        if (!userId || totalCustomTiles === 0) {
+        if (!publisherId) {
             setPublishStatus({
                 type: 'error',
-                message: 'No custom tiles to publish'
+                message: 'Please log in to publish build changes'
             });
+            clearPublishStatusAfterDelay(5000);
+            return;
+        }
+
+        if (pending.total === 0) {
+            setPublishStatus({
+                type: 'error',
+                message: 'No build changes to publish'
+            });
+            clearPublishStatusAfterDelay(5000);
             return;
         }
 
@@ -463,68 +548,52 @@ export default function Home() {
                     'Content-Type': 'application/json'
                 },
                 body: JSON.stringify({
-                    userId: userId,
-                    customTiles: customTiles
+                    userId: publisherId,
+                    customTiles,
+                    deletedKeys: deletedTiles,
                 })
             });
 
             if (!response.ok) {
-                throw new Error(`HTTP ${response.status}`);
+                const errBody = await response.json().catch(() => ({}));
+                throw new Error(errBody.error || `HTTP ${response.status}`);
             }
 
             const data = await response.json();
 
-            // Move custom tiles to published tiles and reset build state
-            setPublishedTiles((prev) => ({
-                layer0: { ...(prev.layer0 || {}), ...(customTiles.layer0 || {}) },
-                layer1: { ...(prev.layer1 || {}), ...(customTiles.layer1 || {}) },
-                layer2: { ...(prev.layer2 || {}), ...(customTiles.layer2 || {}) }
-            }));
+            const nextPublished = data.tiles
+                ? sanitizeTileLayers(data.tiles)
+                : getEffectiveTileLayers(publishedTiles, customTiles, deletedTiles);
 
-            // Update collision map based on newly placed layer1 items
-            // For each placed item in layer1, we need to analyze its pixels to determine blocked tiles
-            const layer1Items = customTiles.layer1 || {};
-
-            // Get current collision map from store
-            const currentCollisionMap = useBuildStore.getState().collisionMap;
-            const newCollisionTiles: { [key: string]: boolean } = { ...currentCollisionMap };
-
-            // Mark all placed item positions as blocked
-            Object.keys(layer1Items).forEach((key) => {
-                newCollisionTiles[key] = true;
-            });
-
-            setCollisionMap(newCollisionTiles);
-            console.log(
-                `Updated collision map with ${Object.keys(layer1Items).length} new blocked tiles from published items`
-            );
-
-            setPublishStatus({
-                type: 'success',
-                message: `Published ${data.tileCount} custom tiles successfully!`
-            });
-
-            setCustomTiles({ layer0: {}, layer1: {}, layer2: {} }); // Clear draft tiles since they're now published
+            setPublishedTiles(nextPublished);
+            clearDrafts();
             setSelectedImage(null);
             setBuildMode('select');
 
-            // Clear status after 5 seconds
+            const parts: string[] = [];
+            if (pending.added > 0) parts.push(`${pending.added} saved`);
+            if (pending.removed > 0) parts.push(`${pending.removed} removed`);
+
+            setPublishStatus({
+                type: 'success',
+                message: `Published successfully (${parts.join(', ') || `${data.tileCount} total`})!`
+            });
+
             clearPublishStatusAfterDelay(5000);
         } catch (error) {
             console.error('Failed to publish custom tiles:', error);
             setPublishStatus({
                 type: 'error',
-                message: 'Failed to publish tiles. Please try again.'
+                message: error instanceof Error ? error.message : 'Failed to publish tiles. Please try again.'
             });
 
-            // Clear status after 5 seconds
             clearPublishStatusAfterDelay(5000);
         } finally {
             setIsPublishing(false);
         }
     };
 
-    // Position validation for agent placement
+    // Position validation for agent placement and build item placement
     const isPositionValid = useCallback((x: number, y: number): boolean => {
       // Check if position is in a village and not blocked by TMJ collision
       if (villageIsCollisionAt(x, y)) {
@@ -547,6 +616,168 @@ export default function Home() {
       const isOccupied = allAgents.some((agent) => agent.x === x && agent.y === y);
       return !isOccupied;
   }, [villageIsCollisionAt, worldPosition, visibleAgents]);
+
+    const handleBuildStrokeStart = useCallback(() => {
+        strokeHasPushedHistoryRef.current = false;
+    }, []);
+
+    const ensureHistoryForStroke = useCallback(() => {
+        if (!strokeHasPushedHistoryRef.current) {
+            pushHistory();
+            strokeHasPushedHistoryRef.current = true;
+        }
+    }, [pushHistory]);
+
+    const handleBuildEraseAt = useCallback((worldX: number, worldY: number) => {
+        const state = useBuildStore.getState();
+        const effective = getEffectiveTileLayers(state.publishedTiles, state.customTiles, state.deletedTiles);
+        const key = `${worldX},${worldY}`;
+
+        const layer1Targets = resolveTargetKeysAt(effective.layer1, key);
+        if (layer1Targets.length > 0) {
+            ensureHistoryForStroke();
+            const targetSet = new Set(layer1Targets);
+            setCustomTiles((prev) => {
+                const nextLayer1 = { ...(prev.layer1 || {}) };
+                for (const k of layer1Targets) {
+                    delete nextLayer1[k];
+                }
+                return { ...prev, layer1: nextLayer1 };
+            });
+            const publishedKeysToDelete = layer1Targets.filter((k) => Boolean(state.publishedTiles.layer1?.[k]));
+            if (publishedKeysToDelete.length > 0) {
+                setDeletedTiles((prev) => ({
+                    ...prev,
+                    layer1: Array.from(new Set([...prev.layer1, ...publishedKeysToDelete])),
+                }));
+            } else {
+                // Ensure none of the erased keys remain stale
+                setDeletedTiles((prev) => ({
+                    ...prev,
+                    layer1: prev.layer1.filter((k) => !targetSet.has(k)),
+                }));
+            }
+            setActionHint(null);
+            return;
+        }
+
+        if (effective.layer0[key]) {
+            ensureHistoryForStroke();
+            setCustomTiles((prev) => {
+                const nextLayer0 = { ...(prev.layer0 || {}) };
+                delete nextLayer0[key];
+                return { ...prev, layer0: nextLayer0 };
+            });
+            if (state.publishedTiles.layer0?.[key]) {
+                setDeletedTiles((prev) => ({
+                    ...prev,
+                    layer0: prev.layer0.includes(key) ? prev.layer0 : [...prev.layer0, key],
+                }));
+            }
+            setActionHint(null);
+            return;
+        }
+
+        if (effective.layer2[key]) {
+            ensureHistoryForStroke();
+            setCustomTiles((prev) => {
+                const nextLayer2 = { ...(prev.layer2 || {}) };
+                delete nextLayer2[key];
+                return { ...prev, layer2: nextLayer2 };
+            });
+            if (state.publishedTiles.layer2?.[key]) {
+                setDeletedTiles((prev) => ({
+                    ...prev,
+                    layer2: prev.layer2.includes(key) ? prev.layer2 : [...prev.layer2, key],
+                }));
+            }
+            setActionHint(null);
+        }
+    }, [ensureHistoryForStroke, setCustomTiles, setDeletedTiles, setActionHint]);
+
+    const handleBuildTileClick = useCallback((worldX: number, worldY: number) => {
+        const state = useBuildStore.getState();
+
+        if (state.activeTool === 'erase') {
+            handleBuildEraseAt(worldX, worldY);
+            return;
+        }
+
+        if (state.selectedCategory === 'map') {
+            const customAsset = state.selectedCustomAssetId
+                ? state.generatedAssets.find((a) => a.id === state.selectedCustomAssetId && a.category === 'map')
+                : null;
+            const tile = customAsset
+                ? { image: customAsset.image, label: customAsset.label }
+                : (state.selectedMapTileIndex !== null ? BUILD_MAP_TILES[state.selectedMapTileIndex] : null);
+            if (!tile) {
+                setActionHint('Select a terrain tile to start painting.');
+                return;
+            }
+
+            const cells = getBrushCells(worldX, worldY, state.brushSize);
+            const effective = getEffectiveTileLayers(state.publishedTiles, state.customTiles, state.deletedTiles);
+            const hasChange = cells.some(({ x, y }) => effective.layer0[`${x},${y}`] !== tile.image);
+            if (!hasChange) return;
+
+            ensureHistoryForStroke();
+            const cellKeys = new Set(cells.map(({ x, y }) => `${x},${y}`));
+
+            setCustomTiles((prev) => {
+                const nextLayer0 = { ...(prev.layer0 || {}) };
+                for (const { x, y } of cells) {
+                    nextLayer0[`${x},${y}`] = tile.image;
+                }
+                return { ...prev, layer0: nextLayer0 };
+            });
+
+            setDeletedTiles((prev) => ({
+                ...prev,
+                layer0: prev.layer0.filter((k) => !cellKeys.has(k)),
+            }));
+            setActionHint(null);
+            return;
+        }
+
+        // Item placement mode (built-in or AI-generated)
+        const customItem = state.selectedCustomAssetId
+            ? state.generatedAssets.find((a) => a.id === state.selectedCustomAssetId && a.category === 'item')
+            : null;
+        const item = customItem
+            ? { label: customItem.label, image: customItem.image, width: customItem.width, height: customItem.height }
+            : (state.selectedItemIndex !== null ? BUILD_ITEMS[state.selectedItemIndex] : null);
+        if (!item) {
+            setActionHint('Select a building or tree from the palette first.');
+            return;
+        }
+
+        for (let dy = 0; dy < item.height; dy++) {
+            for (let dx = 0; dx < item.width; dx++) {
+                if (!isPositionValid(worldX + dx, worldY + dy)) {
+                    setActionHint(`Cannot place ${item.label} here — space is blocked or occupied.`);
+                    return;
+                }
+            }
+        }
+
+        ensureHistoryForStroke();
+        const itemEntries = createItemTileEntries(item, worldX, worldY);
+        const itemKeySet = new Set(Object.keys(itemEntries));
+
+        setCustomTiles((prev) => ({
+            ...prev,
+            layer1: {
+                ...(prev.layer1 || {}),
+                ...itemEntries,
+            },
+        }));
+
+        setDeletedTiles((prev) => ({
+            ...prev,
+            layer1: prev.layer1.filter((k) => !itemKeySet.has(k)),
+        }));
+        setActionHint(null);
+    }, [handleBuildEraseAt, ensureHistoryForStroke, setCustomTiles, setDeletedTiles, setActionHint, isPositionValid]);
 
   // Find a non-blocked spawn position in one of the deployment zones
   const findAvailableSpawnPositionByRadius = useCallback((selectedCenter: { x: number; y: number }): { x: number; y: number } | null => {
@@ -597,8 +828,11 @@ export default function Home() {
         setPublishedTiles,
         isPublishing,
         publishStatus,
-        userId,
+        userId: effectiveAddress || userId,
         onPublishTiles: handlePublishTiles,
+        onBuildTileClick: handleBuildTileClick,
+        onBuildEraseAt: handleBuildEraseAt,
+        onBuildStrokeStart: handleBuildStrokeStart,
     };
 
     if (isDesktop) {

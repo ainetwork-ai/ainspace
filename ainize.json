@@ -30,6 +30,7 @@
     "AINSPACE_STORAGE_URL": "https://a2a-orchestration.ainetwork.ai/api/storage",
     "AINDRIVE_URL": "https://aindrive.ainetwork.ai",
     "AINIZE_URL": "https://ainize.ai",
+    "AINIZE_IMAGE_MODEL": "qwen-image-2512",
     "AIN_SSO_ISSUER": "https://auth.comcom.ai",
     "ORCHESTRATOR_URL": "https://a2a-orchestration.ainetwork.ai",
     "BACKEND_BASE_URL": "https://ainteams-backend.ainetwork.ai",
@@ -41,7 +42,8 @@
   "secrets": [
     "AINSPACE_STORAGE_TOKEN",
     "INGEST_TOKEN",
-    "ADMIN_API_SECRET"
+    "ADMIN_API_SECRET",
+    "AINSPACE_MODELS_API_KEY"
   ],
   "allowedHosts": [
     "a2a-orchestration.ainetwork.ai",

@@ -164,9 +164,17 @@ export async function cleanupStale(villageSlug: string): Promise<void> {
     await getVillagePlayers(villageSlug);
 }
 
+import {
+    sanitizeGeneratedBuildAsset,
+    sanitizeTileLayers,
+    type DeletedTileKeys,
+    type GeneratedBuildAsset,
+} from './build-mode';
+import type { ItemTileData } from '@/stores/useBuildStore';
+
 export type TileLayers = {
     layer0: { [key: string]: string };
-    layer1: { [key: string]: string };
+    layer1: { [key: string]: string | ItemTileData };
     layer2: { [key: string]: string };
 };
 
@@ -175,7 +183,16 @@ export interface CustomTilesData {
     lastUpdated: string;
 }
 
-export async function saveCustomTiles(userId: string, customTiles: TileLayers): Promise<void> {
+export interface SaveCustomTilesOptions {
+    deletedKeys?: Partial<DeletedTileKeys>;
+    replace?: boolean;
+}
+
+export async function saveCustomTiles(
+    _userId: string,
+    customTiles: Partial<TileLayers>,
+    options: SaveCustomTilesOptions = {}
+): Promise<CustomTilesData> {
     try {
         const storage = await getStorageClient();
 
@@ -183,21 +200,34 @@ export async function saveCustomTiles(userId: string, customTiles: TileLayers): 
         const globalTilesData = await storage.hGetAll('global-tiles');
         let existingTiles: TileLayers = { layer0: {}, layer1: {}, layer2: {} };
 
-        if (globalTilesData && Object.keys(globalTilesData).length > 0) {
+        if (!options.replace && globalTilesData && Object.keys(globalTilesData).length > 0) {
             const parsedTiles = JSON.parse(globalTilesData.tiles || '{}');
-            existingTiles = {
-                layer0: parsedTiles.layer0 || {},
-                layer1: parsedTiles.layer1 || {},
-                layer2: parsedTiles.layer2 || {}
-            };
+            existingTiles = sanitizeTileLayers(parsedTiles);
         }
 
+        const sanitizedIncoming = sanitizeTileLayers(customTiles);
+
         // Merge new tiles with existing ones (new tiles take precedence)
-        const mergedTiles: TileLayers = {
-            layer0: { ...(existingTiles.layer0 || {}), ...(customTiles.layer0 || {}) },
-            layer1: { ...(existingTiles.layer1 || {}), ...(customTiles.layer1 || {}) },
-            layer2: { ...(existingTiles.layer2 || {}), ...(customTiles.layer2 || {}) }
-        };
+        const mergedTiles: TileLayers = options.replace
+            ? sanitizedIncoming
+            : {
+                layer0: { ...(existingTiles.layer0 || {}), ...(sanitizedIncoming.layer0 || {}) },
+                layer1: { ...(existingTiles.layer1 || {}), ...(sanitizedIncoming.layer1 || {}) },
+                layer2: { ...(existingTiles.layer2 || {}), ...(sanitizedIncoming.layer2 || {}) },
+            };
+
+        // Apply explicit deletions (keys removed in build mode)
+        if (options.deletedKeys) {
+            for (const key of options.deletedKeys.layer0 ?? []) {
+                delete mergedTiles.layer0[key];
+            }
+            for (const key of options.deletedKeys.layer1 ?? []) {
+                delete mergedTiles.layer1[key];
+            }
+            for (const key of options.deletedKeys.layer2 ?? []) {
+                delete mergedTiles.layer2[key];
+            }
+        }
 
         const newGlobalTilesData: CustomTilesData = {
             tiles: mergedTiles,
@@ -210,11 +240,12 @@ export async function saveCustomTiles(userId: string, customTiles: TileLayers): 
             lastUpdated: newGlobalTilesData.lastUpdated
         });
         // No expiration for global tiles - they persist forever
+        return newGlobalTilesData;
     } catch (error) { throw error; }
 }
 
-// Get global tiles (for backward compatibility, still accepts userId but ignores it)
-export async function getCustomTiles(_userId: string): Promise<CustomTilesData | null> {
+// Get global tiles (for backward compatibility, still accepts optional userId but ignores it)
+export async function getCustomTiles(_userId?: string): Promise<CustomTilesData | null> {
     try {
         const storage = await getStorageClient();
         const globalTilesData = await storage.hGetAll('global-tiles');
@@ -227,24 +258,19 @@ export async function getCustomTiles(_userId: string): Promise<CustomTilesData |
 
         // Handle legacy single-layer format and convert to multi-layer
         if (!parsedTiles.layer0 && !parsedTiles.layer1 && !parsedTiles.layer2) {
-            // Legacy format - move all tiles to layer0
             return {
-                tiles: {
+                tiles: sanitizeTileLayers({
                     layer0: parsedTiles,
                     layer1: {},
                     layer2: {}
-                },
+                }),
                 lastUpdated: globalTilesData.lastUpdated || new Date().toISOString()
             };
         }
 
-        // Modern multi-layer format
+        // Modern multi-layer format (sanitized to strip malformed legacy entries)
         return {
-            tiles: {
-                layer0: parsedTiles.layer0 || {},
-                layer1: parsedTiles.layer1 || {},
-                layer2: parsedTiles.layer2 || {}
-            },
+            tiles: sanitizeTileLayers(parsedTiles),
             lastUpdated: globalTilesData.lastUpdated || new Date().toISOString()
         };
     } catch (error) { throw error; }
@@ -775,4 +801,53 @@ export async function migrateThreadsToWallet(
 
         return { migratedCount, skippedCount };
     } catch (error) { throw error; }
+}
+
+const BUILD_ASSETS_KEY = 'build-assets:catalog';
+const MAX_BUILD_ASSETS = 60;
+
+/**
+ * Load persisted AI-generated build assets catalog from AIN storage.
+ */
+export async function getBuildAssets(): Promise<GeneratedBuildAsset[]> {
+    try {
+        const storage = await getStorageClient();
+        const raw = await storage.get(BUILD_ASSETS_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed
+            .map((entry) => sanitizeGeneratedBuildAsset(entry))
+            .filter((entry): entry is GeneratedBuildAsset => entry !== null)
+            .sort((a, b) => b.createdAt - a.createdAt);
+    } catch (error) {
+        console.error('Failed to read build assets catalog:', error);
+        return [];
+    }
+}
+
+/**
+ * Prepend a newly generated build asset into the persisted catalog.
+ */
+export async function addBuildAsset(asset: GeneratedBuildAsset): Promise<GeneratedBuildAsset[]> {
+    const clean = sanitizeGeneratedBuildAsset(asset);
+    if (!clean) {
+        throw new Error('Invalid build asset metadata');
+    }
+    const existing = await getBuildAssets();
+    const deduped = [clean, ...existing.filter((item) => item.id !== clean.id)].slice(0, MAX_BUILD_ASSETS);
+    const storage = await getStorageClient();
+    await storage.set(BUILD_ASSETS_KEY, JSON.stringify(deduped));
+    return deduped;
+}
+
+/**
+ * Remove a generated build asset from the catalog by id.
+ */
+export async function deleteBuildAsset(assetId: string): Promise<GeneratedBuildAsset[]> {
+    const existing = await getBuildAssets();
+    const next = existing.filter((item) => item.id !== assetId);
+    const storage = await getStorageClient();
+    await storage.set(BUILD_ASSETS_KEY, JSON.stringify(next));
+    return next;
 }

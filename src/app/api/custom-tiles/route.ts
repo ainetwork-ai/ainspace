@@ -1,23 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { saveCustomTiles, getCustomTiles, TileLayers } from '@/lib/storage';
 import { canBuildOnMap } from '@/lib/auth/permissions';
+import { sanitizeDeletedTileKeys, sanitizeTileLayers } from '@/lib/build-mode';
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
-    const userId = searchParams.get('userId');
-
-    if (!userId) {
-      return NextResponse.json(
-        { error: 'User ID is required' },
-        { status: 400 }
-      );
-    }
+    const userId = searchParams.get('userId') || 'global';
 
     const customTilesData = await getCustomTiles(userId);
 
     if (!customTilesData) {
-      // Return empty tiles if no saved data
       return NextResponse.json({
         tiles: {
           layer0: {},
@@ -46,7 +39,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { userId, customTiles, mapName } = body;
+    const { userId, customTiles, deletedKeys, mapName, replace } = body;
 
     if (!userId || !customTiles || typeof customTiles !== 'object') {
       return NextResponse.json(
@@ -55,8 +48,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Validate TileLayers structure
-    const tileLayers = customTiles as TileLayers;
+    const tileLayers = customTiles as Partial<TileLayers>;
     if (!tileLayers.layer0 && !tileLayers.layer1 && !tileLayers.layer2) {
       return NextResponse.json(
         { error: 'Invalid tiles structure. Expected layer0, layer1, layer2 properties' },
@@ -64,7 +56,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Check build permission
+    // Optional map-level build permission check
     if (mapName) {
       const buildCheck = await canBuildOnMap(userId, mapName);
       if (!buildCheck.allowed) {
@@ -75,20 +67,77 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    await saveCustomTiles(userId, tileLayers);
+    const sanitizedTiles = sanitizeTileLayers(tileLayers);
+    const sanitizedDeleted = sanitizeDeletedTileKeys(deletedKeys);
 
-    // Count total tiles across all layers
-    const tileCount = Object.keys(tileLayers.layer0 || {}).length +
-                     Object.keys(tileLayers.layer1 || {}).length +
-                     Object.keys(tileLayers.layer2 || {}).length;
+    const saved = await saveCustomTiles(userId, sanitizedTiles, {
+      deletedKeys: sanitizedDeleted,
+      replace: replace === true,
+    });
+
+    const tileCount =
+      Object.keys(sanitizedTiles.layer0).length +
+      Object.keys(sanitizedTiles.layer1).length +
+      Object.keys(sanitizedTiles.layer2).length;
+    const deletedCount =
+      sanitizedDeleted.layer0.length +
+      sanitizedDeleted.layer1.length +
+      sanitizedDeleted.layer2.length;
 
     return NextResponse.json({
       success: true,
       tileCount,
-      savedAt: new Date().toISOString()
+      deletedCount,
+      tiles: saved.tiles,
+      savedAt: saved.lastUpdated
     });
   } catch (error) {
     console.error('Error in POST /api/custom-tiles:', error);
+    return NextResponse.json(
+      { error: 'Internal server error' },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const { userId, layer, keys, mapName } = body;
+
+    if (!userId || (layer !== 0 && layer !== 1 && layer !== 2) || !Array.isArray(keys)) {
+      return NextResponse.json(
+        { error: 'Invalid request data. userId, layer (0|1|2), and keys[] are required' },
+        { status: 400 }
+      );
+    }
+
+    if (mapName) {
+      const buildCheck = await canBuildOnMap(userId, mapName);
+      if (!buildCheck.allowed) {
+        return NextResponse.json(
+          { error: buildCheck.reason || `No permission to build on ${mapName}` },
+          { status: 403 }
+        );
+      }
+    }
+
+    const layerKey = `layer${layer}` as 'layer0' | 'layer1' | 'layer2';
+    const deletedKeys = sanitizeDeletedTileKeys({ [layerKey]: keys });
+    const saved = await saveCustomTiles(
+      userId,
+      { layer0: {}, layer1: {}, layer2: {} },
+      { deletedKeys }
+    );
+
+    return NextResponse.json({
+      success: true,
+      deletedCount: deletedKeys[layerKey].length,
+      tiles: saved.tiles,
+      savedAt: saved.lastUpdated
+    });
+  } catch (error) {
+    console.error('Error in DELETE /api/custom-tiles:', error);
     return NextResponse.json(
       { error: 'Internal server error' },
       { status: 500 }

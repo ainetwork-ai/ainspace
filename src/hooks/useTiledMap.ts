@@ -129,11 +129,14 @@ export function useTiledMap(
         const srcW = (overlapEndX - overlapStartX) * TILE_SIZE;
         const srcH = (overlapEndY - overlapStartY) * TILE_SIZE;
 
-        // dest: 뷰포트 canvas 내 픽셀 좌표
-        const dstX = (overlapStartX - cameraTilePosition.x) * TILE_SIZE - TILE_SIZE / 4;
-        const dstY = (overlapStartY - cameraTilePosition.y) * TILE_SIZE - TILE_SIZE / 4;
+        // dest: 뷰포트 canvas 내 픽셀 좌표 (zoom 반영)
+        const dstX = (overlapStartX - cameraTilePosition.x) * actualTileSize - actualTileSize / 4;
+        const dstY = (overlapStartY - cameraTilePosition.y) * actualTileSize - actualTileSize / 4;
+        const dstW = (overlapEndX - overlapStartX) * actualTileSize;
+        const dstH = (overlapEndY - overlapStartY) * actualTileSize;
 
-        ctx.drawImage(cachedCanvas, srcX, srcY, srcW, srcH, dstX, dstY, srcW, srcH);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(cachedCanvas, srcX, srcY, srcW, srcH, dstX, dstY, dstW, dstH);
       }
     }
 
