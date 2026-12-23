@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { Pencil, Trash2, Check, X, Loader2 } from "lucide-react";
 import { useUserStore } from "@/stores/useUserStore";
 import { useToast } from "./Toast";
-import { REPORT_API_BASE_URL } from "@/lib/report";
+import { bffAuthFetch } from "@/lib/backend/bff-fetch";
 import type { ReportJobSummary } from "@/types/report";
 
 const STATUS_BADGE: Record<string, string> = {
@@ -36,6 +36,8 @@ export function ReportListItem({
   const router = useRouter();
   const { showToast } = useToast();
   const checkPermission = useUserStore((s) => s.checkPermission);
+  const address = useUserStore((s) => s.address);
+  const getUserId = useUserStore((s) => s.getUserId);
   const isAdmin = checkPermission("adminAccess");
 
   const [isOpening, setIsOpening] = useState(false);
@@ -74,16 +76,12 @@ export function ReportListItem({
       cancelEdit();
       return;
     }
-    if (!REPORT_API_BASE_URL) {
-      showToast("리포트 서버가 설정되지 않았습니다", "error");
-      return;
-    }
     setIsSaving(true);
     try {
-      const res = await fetch(`${REPORT_API_BASE_URL}/reports/${item.jobId}`, {
+      const res = await bffAuthFetch(`/api/reports/${item.jobId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: trimmed }),
+        body: JSON.stringify({ userId: address || getUserId(), title: trimmed }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -103,14 +101,12 @@ export function ReportListItem({
   };
 
   const handleDelete = async () => {
-    if (!REPORT_API_BASE_URL) {
-      showToast("리포트 서버가 설정되지 않았습니다", "error");
-      return;
-    }
     setIsDeleting(true);
     try {
-      const res = await fetch(`${REPORT_API_BASE_URL}/reports/${item.jobId}`, {
+      const res = await bffAuthFetch(`/api/reports/${item.jobId}`, {
         method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: address || getUserId() }),
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { REPORT_API_BASE_URL } from "@/lib/report";
 import { hasAdminAccess } from "@/lib/auth/permissions";
+import { reportServiceHeaders } from "@/lib/report-service";
 
 export async function POST(request: NextRequest) {
   if (!REPORT_API_BASE_URL) {
@@ -31,7 +32,7 @@ export async function POST(request: NextRequest) {
 
     const res = await fetch(`${REPORT_API_BASE_URL}/reports`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: reportServiceHeaders(),
       body: JSON.stringify(reportParams),
     });
 
