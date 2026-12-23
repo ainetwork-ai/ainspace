@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isAdminDashboard } from '@/lib/auth/permissions';
 import { listSharedTilesets, deleteSharedTilesetFiles } from '@/lib/gcs';
 
 /**
@@ -10,6 +11,11 @@ export async function DELETE(
   { params }: { params: Promise<{ name: string }> },
 ) {
   try {
+    const access = await isAdminDashboard();
+    if (!access.allowed) {
+      return NextResponse.json({ success: false, error: access.reason }, { status: access.status ?? 403 });
+    }
+
     const { name } = await params;
 
     if (!name) {

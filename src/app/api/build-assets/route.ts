@@ -16,6 +16,7 @@ import {
 } from '@/lib/build-asset-image';
 import { putObject, usesObjectStorage } from '@/lib/object-storage';
 import { addBuildAsset, deleteBuildAsset, getBuildAssets } from '@/lib/storage';
+import { hasAdminAccess, isCaller } from '@/lib/auth/permissions';
 import { deleteLocalBuildAsset, putLocalBuildAsset } from '@/lib/build-asset-cache';
 
 export const runtime = 'nodejs';
@@ -76,6 +77,11 @@ export async function POST(request: NextRequest) {
         const body = await request.json().catch(() => null);
         if (!body || typeof body !== 'object') {
             return NextResponse.json({ success: false, error: 'Invalid request body' }, { status: 400 });
+        }
+
+        const access = await isCaller(typeof body.userId === 'string' ? body.userId : '');
+        if (!access.allowed) {
+            return NextResponse.json({ success: false, error: access.reason }, { status: access.status ?? 403 });
         }
 
         const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
@@ -178,6 +184,17 @@ export async function DELETE(request: NextRequest) {
         const id = request.nextUrl.searchParams.get('id')?.trim() || '';
         if (!/^[a-zA-Z0-9_-]{4,64}$/.test(id)) {
             return NextResponse.json({ success: false, error: 'Valid asset id is required' }, { status: 400 });
+        }
+        const asset = (await getBuildAssets()).find((entry) => entry.id === id);
+        const owner = await isCaller(asset?.createdBy ?? '');
+        if (!owner.allowed) {
+            const admin = await hasAdminAccess(request.nextUrl.searchParams.get('userId') ?? '');
+            if (!admin.allowed) {
+                return NextResponse.json(
+                    { success: false, error: 'Only the creator or an admin can delete this asset' },
+                    { status: owner.status ?? 403 }
+                );
+            }
         }
         deleteLocalBuildAsset(id);
         const assets = await deleteBuildAsset(id);

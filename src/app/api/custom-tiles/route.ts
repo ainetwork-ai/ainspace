@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { saveCustomTiles, getCustomTiles, TileLayers } from '@/lib/storage';
-import { canBuildOnMap } from '@/lib/auth/permissions';
+import { canBuildOnMap, isCaller } from '@/lib/auth/permissions';
 import { sanitizeDeletedTileKeys, sanitizeTileLayers } from '@/lib/build-mode';
 
 export async function GET(request: NextRequest) {
@@ -56,13 +56,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const caller = await isCaller(userId);
+    if (!caller.allowed) {
+      return NextResponse.json({ error: caller.reason }, { status: caller.status ?? 403 });
+    }
+
     // Optional map-level build permission check
     if (mapName) {
       const buildCheck = await canBuildOnMap(userId, mapName);
       if (!buildCheck.allowed) {
         return NextResponse.json(
           { error: buildCheck.reason || `No permission to build on ${mapName}` },
-          { status: 403 }
+          { status: buildCheck.status ?? 403 }
         );
       }
     }
@@ -112,12 +117,17 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
+    const caller = await isCaller(userId);
+    if (!caller.allowed) {
+      return NextResponse.json({ error: caller.reason }, { status: caller.status ?? 403 });
+    }
+
     if (mapName) {
       const buildCheck = await canBuildOnMap(userId, mapName);
       if (!buildCheck.allowed) {
         return NextResponse.json(
           { error: buildCheck.reason || `No permission to build on ${mapName}` },
-          { status: 403 }
+          { status: buildCheck.status ?? 403 }
         );
       }
     }

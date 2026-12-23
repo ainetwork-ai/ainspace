@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isAdminDashboard } from '@/lib/auth/permissions';
 import { getAllVillages, updateVillage, VillageMetadata } from '@/lib/village-storage';
 import {
   uploadSharedTileset,
@@ -45,6 +46,11 @@ function isAlreadyMigrated(village: VillageMetadata, rootBaseUrl: string): boole
  */
 export async function POST(request: NextRequest) {
   try {
+    const access = await isAdminDashboard();
+    if (!access.allowed) {
+      return NextResponse.json({ success: false, error: access.reason }, { status: access.status ?? 403 });
+    }
+
     const body = await request.json().catch(() => ({}));
     const { slugs, dryRun = false } = body as { slugs?: string[]; dryRun?: boolean };
 

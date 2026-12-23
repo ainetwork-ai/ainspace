@@ -1,6 +1,13 @@
 import { headers } from 'next/headers';
 import { getUserPermissions } from './storage';
 import { FeaturePermissions } from '@/types/auth';
+import { checkCaller } from './caller';
+
+/** `status` is the HTTP status for a refusal: 401 lets the browser refresh its token and retry. */
+export interface AccessCheck { allowed: boolean; reason?: string; status?: 401 | 403 }
+
+const SIGN_IN: AccessCheck = { allowed: false, reason: 'Sign in to continue', status: 401 };
+const NOT_YOU: AccessCheck = { allowed: false, reason: 'You are signed in as a different user', status: 403 };
 
 async function isAdminVerifiedRequest(): Promise<boolean> {
   try {
@@ -11,13 +18,30 @@ async function isAdminVerifiedRequest(): Promise<boolean> {
   }
 }
 
+/** The caller is the signed-in owner of `userId`, or the admin dashboard. */
+export async function isCaller(userId: string): Promise<AccessCheck> {
+  if (await isAdminVerifiedRequest()) return { allowed: true };
+  try {
+    const caller = await checkCaller(userId);
+    return caller === 'match' ? { allowed: true } : caller === 'signed_out' ? SIGN_IN : NOT_YOU;
+  } catch (error) {
+    console.error('Caller check error:', error);
+    return { allowed: false, reason: 'Could not confirm your session. Try again.', status: 403 };
+  }
+}
+
+/** Only the admin dashboard, which proves itself with the shared secret. */
+export async function isAdminDashboard(): Promise<AccessCheck> {
+  return (await isAdminVerifiedRequest()) ? { allowed: true } : { allowed: false, reason: 'Admin access required', status: 403 };
+}
+
 /**
  * Check if user has a specific permission
  */
 export async function checkUserPermission(
   userId: string,
   permissionCheck: (permissions: FeaturePermissions) => boolean
-): Promise<{ allowed: boolean; reason?: string }> {
+): Promise<AccessCheck> {
   try {
     if (await isAdminVerifiedRequest()) {
       return { allowed: true };
@@ -29,6 +53,9 @@ export async function checkUserPermission(
         reason: 'User ID is required',
       };
     }
+
+    const caller = await isCaller(userId);
+    if (!caller.allowed) return caller;
 
     const userPermissions = await getUserPermissions(userId);
 
@@ -57,7 +84,7 @@ export async function checkUserPermission(
 /**
  * Check if user can import agents
  */
-export async function canImportAgent(userId: string): Promise<{ allowed: boolean; reason?: string }> {
+export async function canImportAgent(userId: string): Promise<AccessCheck> {
   return checkUserPermission(userId, (permissions) => permissions.importAgent === true);
 }
 
@@ -70,11 +97,14 @@ export async function canImportAgent(userId: string): Promise<{ allowed: boolean
 export async function canPlaceAgent(
   userId: string,
   currentPlacedCount?: number
-): Promise<{ allowed: boolean; reason?: string; remaining?: number }> {
+): Promise<AccessCheck & { remaining?: number }> {
   try {
     if (await isAdminVerifiedRequest()) {
       return { allowed: true };
     }
+
+    const caller = await isCaller(userId);
+    if (!caller.allowed) return caller;
 
     const userPermissions = await getUserPermissions(userId);
 
@@ -123,7 +153,7 @@ export async function canPlaceAgent(
 export async function canPlaceAgentOnMap(
   userId: string,
   mapName: string
-): Promise<{ allowed: boolean; reason?: string }> {
+): Promise<AccessCheck> {
   return checkUserPermission(userId, (permissions) => {
     if (!permissions.placeAllowedMaps) {
       return false;
@@ -144,7 +174,7 @@ export async function canPlaceAgentOnMap(
 export async function canBuildOnMap(
   userId: string,
   mapName: string
-): Promise<{ allowed: boolean; reason?: string }> {
+): Promise<AccessCheck> {
   return checkUserPermission(userId, (permissions) => {
     if (!permissions.mapBuild) {
       return false;
@@ -166,6 +196,6 @@ export async function canBuildOnMap(
 /**
  * Check if user has admin access
  */
-export async function hasAdminAccess(userId: string): Promise<{ allowed: boolean; reason?: string }> {
+export async function hasAdminAccess(userId: string): Promise<AccessCheck> {
   return checkUserPermission(userId, (permissions) => permissions.adminAccess === true);
 }

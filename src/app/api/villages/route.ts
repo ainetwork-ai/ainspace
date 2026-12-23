@@ -86,7 +86,7 @@ export async function POST(request: NextRequest) {
     if (!adminCheck.allowed) {
       return NextResponse.json(
         { success: false, error: adminCheck.reason || 'Admin access required' },
-        { status: 403 },
+        { status: adminCheck.status ?? 403 },
       );
     }
 

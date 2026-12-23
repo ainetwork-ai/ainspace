@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { uploadImageToBucket, deleteFileFromBucket } from '@/lib/firebase';
-import { getStorageClient, StoredAgent } from '@/lib/storage';
+import { getAgentsByUrls, getStorageClient, StoredAgent } from '@/lib/storage';
+import { isCaller } from '@/lib/auth/permissions';
 import sharp from 'sharp';
 
 const AGENTS_KEY = 'agents:';
@@ -37,6 +38,15 @@ export async function POST(request: NextRequest) {
         { error: 'Agent URL is required' },
         { status: 400 }
       );
+    }
+
+    const [agent] = await getAgentsByUrls([agentUrl]);
+    if (!agent) {
+      return NextResponse.json({ error: 'Agent not found' }, { status: 404 });
+    }
+    const owner = await isCaller(agent.creator);
+    if (!owner.allowed) {
+      return NextResponse.json({ error: owner.reason }, { status: owner.status ?? 403 });
     }
 
     // Determine bucket repository based on environment
