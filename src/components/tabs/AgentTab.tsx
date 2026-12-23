@@ -162,7 +162,7 @@ export default function AgentTab({
     const handleRemoveAgent = async (url: string) => {
         if (!address) return;
         setIsLoading(true);
-        const response = await fetch(`/api/agents?url=${encodeURIComponent(url)}&userId=${encodeURIComponent(address)}`, {
+        const response = await bffAuthFetch(`/api/agents?url=${encodeURIComponent(url)}&userId=${encodeURIComponent(address)}`, {
             method: 'DELETE',
             headers: {
                 'Content-Type': 'application/json'
@@ -235,7 +235,7 @@ export default function AgentTab({
         setError(null);
 
         try {
-            const removeResponse = await fetch('/api/agents', {
+            const removeResponse = await bffAuthFetch('/api/agents', {
                 method: 'PUT',
                 headers: {
                     'Content-Type': 'application/json'
@@ -283,7 +283,7 @@ export default function AgentTab({
         const isFile = sprite instanceof File;
         setIsLoading(true);
         if (!isFile) {
-            response = await fetch('/api/agents', {
+            response = await bffAuthFetch('/api/agents', {
                 method: 'PUT',
                 body: JSON.stringify({
                     url: agent.url,
@@ -304,7 +304,7 @@ export default function AgentTab({
             const formData = new FormData();
             formData.append('image', sprite as File);
             formData.append('agentUrl', agent.url);
-            response = await fetch('/api/agents/upload-image', {
+            response = await bffAuthFetch('/api/agents/upload-image', {
                 method: 'POST',
                 body: formData,
             });

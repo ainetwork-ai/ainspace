@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isAdminDashboard } from '@/lib/auth/permissions';
 import { uploadSharedTileset, listSharedTilesets } from '@/lib/gcs';
 
 /**
@@ -9,6 +10,11 @@ import { uploadSharedTileset, listSharedTilesets } from '@/lib/gcs';
  */
 export async function POST(request: NextRequest) {
   try {
+    const access = await isAdminDashboard();
+    if (!access.allowed) {
+      return NextResponse.json({ success: false, error: access.reason }, { status: access.status ?? 403 });
+    }
+
     const formData = await request.formData();
     const name = formData.get('name') as string;
     const files = formData.getAll('files') as File[];

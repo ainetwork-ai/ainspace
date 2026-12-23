@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { bffAuthFetch } from '@/lib/backend/bff-fetch';
 import { X } from "lucide-react";
 import { useAccount } from "wagmi";
 import { useToast } from "./Toast";
@@ -111,7 +112,7 @@ export function CreateReportForm({
       if (startDate) body.startDate = new Date(startDate).toISOString();
       if (endDate) body.endDate = new Date(endDate).toISOString();
 
-      const res = await fetch("/api/reports", {
+      const res = await bffAuthFetch("/api/reports", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),

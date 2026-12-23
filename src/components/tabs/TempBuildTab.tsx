@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useCallback, useState } from 'react';
+import { bffAuthFetch } from '@/lib/backend/bff-fetch';
 import {
     Eraser,
     Grid3X3,
@@ -270,7 +271,7 @@ export default function TempBuildTab({
 
         try {
             const sizePreset = ITEM_SIZE_PRESETS[genSizeIdx] || ITEM_SIZE_PRESETS[1];
-            const response = await fetch('/api/build-assets', {
+            const response = await bffAuthFetch('/api/build-assets', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -306,14 +307,15 @@ export default function TempBuildTab({
     const handleDeleteGeneratedAsset = async (assetId: string, e: React.MouseEvent) => {
         e.stopPropagation();
         try {
-            const res = await fetch(`/api/build-assets?id=${encodeURIComponent(assetId)}`, {
+            const res = await bffAuthFetch(`/api/build-assets?id=${encodeURIComponent(assetId)}&userId=${encodeURIComponent(userId || '')}`, {
                 method: 'DELETE',
             });
             const data = await res.json().catch(() => ({}));
             if (res.ok && Array.isArray(data.assets)) {
                 setGeneratedAssets(data.assets);
             } else {
-                setGeneratedAssets(generatedAssets.filter((a) => a.id !== assetId));
+                setGenError(data.error || 'Failed to delete asset');
+                return;
             }
             if (selectedCustomAssetId === assetId) {
                 setSelectedCustomAssetId(null);

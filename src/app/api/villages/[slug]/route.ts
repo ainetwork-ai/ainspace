@@ -78,7 +78,7 @@ export async function PUT(
       if (!adminCheck.allowed) {
         return NextResponse.json(
           { success: false, error: adminCheck.reason || 'Admin access required' },
-          { status: 403 },
+          { status: adminCheck.status ?? 403 },
         );
       }
 
@@ -126,7 +126,7 @@ export async function PUT(
     if (!adminCheckJson.allowed) {
       return NextResponse.json(
         { success: false, error: adminCheckJson.reason || 'Admin access required' },
-        { status: 403 },
+        { status: adminCheckJson.status ?? 403 },
       );
     }
 
@@ -163,7 +163,7 @@ export async function DELETE(
     if (!adminCheck.allowed) {
       return NextResponse.json(
         { success: false, error: adminCheck.reason || 'Admin access required' },
-        { status: 403 },
+        { status: adminCheck.status ?? 403 },
       );
     }
 

@@ -1,6 +1,7 @@
 'use client';
 
 import { useGameState } from '@/hooks/useGameState';
+import { bffAuthFetch } from '@/lib/backend/bff-fetch';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { BROADCAST_RADIUS, MOVEMENT_MODE } from '@/constants/game';
@@ -458,7 +459,7 @@ export default function Home() {
         const randomColor = colors[Math.floor(Math.random() * colors.length)];
 
         // Register agent with backend AIN storage
-        const registerResponse = await fetch('/api/agents', {
+        const registerResponse = await bffAuthFetch('/api/agents', {
             method: 'PUT',
             headers: {
                 'Content-Type': 'application/json'
@@ -542,7 +543,7 @@ export default function Home() {
         setPublishStatus(null);
 
         try {
-            const response = await fetch('/api/custom-tiles', {
+            const response = await bffAuthFetch('/api/custom-tiles', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json'

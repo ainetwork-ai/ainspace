@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { A2AClient } from '@a2a-js/sdk/client';
 import { MessageSendParams, Message } from '@a2a-js/sdk';
 import { v4 as uuidv4 } from 'uuid';
+import { agentFetch } from '@/lib/agent-fetch';
+import { getAgentsByUrls } from '@/lib/storage';
 
 export async function POST(request: NextRequest) {
   try {
@@ -17,10 +19,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // Visitors may chat without signing in, so the address must be one that was registered here.
+    if (typeof agentUrl !== 'string' || !(await getAgentsByUrls([agentUrl])).length) {
+      return NextResponse.json({ error: 'This agent is not registered in AINSpace' }, { status: 404 });
+    }
+
     console.log(`Sending message to agent at: ${agentUrl}`);
 
     // Create A2A client from card URL
-    const client = await A2AClient.fromCardUrl(agentUrl);
+    const client = await A2AClient.fromCardUrl(agentUrl, { fetchImpl: agentFetch });
 
     // Prepare message payload using A2A SDK format
     const userMessage: Message = {

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getStorageClient, StoredAgent, addPlacedAgent, removePlacedAgent, getPlacedAgentCount, scanKeys, upsertAgentFromRosterItem } from '@/lib/storage';
-import { canImportAgent, canPlaceAgent, canPlaceAgentOnMap, hasAdminAccess } from '@/lib/auth/permissions';
+import { canImportAgent, canPlaceAgent, canPlaceAgentOnMap, hasAdminAccess, isCaller } from '@/lib/auth/permissions';
 import { MOVEMENT_MODE } from '@/constants/game';
 import { worldToGrid } from '@/lib/village-utils';
 import { getVillageByGrid } from '@/lib/village-storage';
@@ -129,7 +129,7 @@ export async function POST(request: NextRequest) {
     if (!importCheck.allowed) {
       return NextResponse.json(
         { error: importCheck.reason || 'No permission to import agents', code: 'NO_IMPORT_PERMISSION' },
-        { status: 403 },
+        { status: importCheck.status ?? 403 },
       );
     }
 
@@ -203,6 +203,18 @@ export async function PUT(request: NextRequest) {
       // Parse existing data and merge with updates (partial update)
       const existingData: StoredAgent = JSON.parse(existing);
 
+      // Only the agent's creator or an admin may change it, and only an admin may hand it to someone else.
+      const owner = await isCaller(existingData.creator);
+      if (!owner.allowed || (creator !== undefined && String(creator).toLowerCase() !== existingData.creator?.toLowerCase())) {
+        const adminCheck = await hasAdminAccess(typeof creator === 'string' ? creator : '');
+        if (!adminCheck.allowed) {
+          return NextResponse.json(
+            { error: 'Only the agent creator or admin can change this agent' },
+            { status: owner.status ?? 403 }
+          );
+        }
+      }
+
       // Optional: Validate movement mode if provided
       if (state?.movementMode !== undefined) {
         const validModes = Object.values(MOVEMENT_MODE);
@@ -223,7 +235,7 @@ export async function PUT(request: NextRequest) {
         if (!placeCheck.allowed) {
           return NextResponse.json(
             { error: placeCheck.reason || 'No permission to place agents' },
-            { status: 403 }
+            { status: placeCheck.status ?? 403 }
           );
         }
 
@@ -250,7 +262,7 @@ export async function PUT(request: NextRequest) {
             if (!mapCheck.allowed) {
               return NextResponse.json(
                 { error: mapCheck.reason || `No permission to place agents on ${displayName}` },
-                { status: 403 }
+                { status: mapCheck.status ?? 403 }
               );
             }
           }
@@ -360,10 +372,11 @@ export async function DELETE(request: NextRequest) {
 
     // Check permission: admin (bypass) or owner
     const isAdmin = await hasAdminAccess(userId ?? '');
-    if (!isAdmin.allowed && existingData?.creator !== userId) {
+    const owner = isAdmin.allowed ? isAdmin : await isCaller(existingData?.creator ?? '');
+    if (!owner.allowed) {
       return NextResponse.json(
         { error: 'Only the agent creator or admin can delete this agent' },
-        { status: 403 }
+        { status: owner.status ?? 403 }
       );
     }
 
